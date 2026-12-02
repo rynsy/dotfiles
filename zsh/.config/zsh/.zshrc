@@ -43,6 +43,21 @@ zinit cdreplay -q
 # To customize prompt, run 'p10k configure' or edit ~/.config/zsh/.p10k.zsh
 [[ ! -f ${ZDOTDIR:-$HOME}/.p10k.zsh ]] || source ${ZDOTDIR:-$HOME}/.p10k.zsh
 
+# Vi mode (zsh already infers it from EDITOR=nvim; explicit so it's not an accident).
+# Esc = normal mode; KEYTIMEOUT=1 (10ms) so a lone Esc takes effect at once.
+bindkey -v
+KEYTIMEOUT=1
+# PgUp = normal mode, PgDn = back to insert. Unbound, their escape codes were
+# read as Esc + keys, and the trailing `~` swap-cased the line.
+bindkey -M viins '\e[5~' vi-cmd-mode
+bindkey -M viins '\e[6~' undefined-key
+bindkey -M vicmd '\e[5~' undefined-key
+bindkey -M vicmd '\e[6~' vi-insert
+# `v` in normal mode opens the command line in nvim (replaces zsh's visual mode)
+autoload -Uz edit-command-line
+zle -N edit-command-line
+bindkey -M vicmd v edit-command-line
+
 # Keybindings — history search
 bindkey '\e[A' history-search-backward
 bindkey '\e[B' history-search-forward
