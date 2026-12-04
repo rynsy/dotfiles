@@ -84,6 +84,21 @@ stow -R <package>              # restow (remove + create)
 
 `--no-folding` is required -- it creates per-file symlinks so omarchy's `theme.lua` and `omarchy-theme-hotreload.lua` coexist alongside stow-managed nvim files.
 
+## Agent session archive
+
+`claude/.claude/hooks/agent-sessions-archive` copies `~/.claude/projects/` to
+`/mnt/staging/agent-sessions/<host>/` on unit1 once a day (over SSH from other hosts, locally on
+unit1). It never deletes at the destination, so transcripts stay there after Claude Code's own
+cleanup removes them here.
+
+Folders that must not be archived go in `~/.config/agent-sessions/exclude` (rsync patterns, one per
+line; not in this repo). The file must exist, even if empty: without it nothing is copied.
+
+```bash
+systemctl --user daemon-reload && \
+systemctl --user enable --now agent-sessions-archive.timer
+```
+
 ## Structure
 
 Shared shell config lives in `shell/.config/shell/config.d/` and is sourced by both zsh and bash. Platform-specific overrides (e.g., `alias.linux`, `path.darwin`) are loaded conditionally via `uname`. App configs (Ghostty, Alacritty) use the same platform-include pattern: a base config imports platform-specific files that are silently skipped if missing.

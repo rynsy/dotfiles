@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# agent-sessions-archive: copy Claude Code transcripts into the append-only archive on unit1,
+# before Claude Code's own cleanup removes them. Never deletes anything at the destination.
+set -euo pipefail
+# Folders that must not be archived: rsync patterns, one per line, in an untracked file.
+# No file means this host is not set up: copy nothing.
+ex=${XDG_CONFIG_HOME:-$HOME/.config}/agent-sessions/exclude
+[ -r "$ex" ] || { echo "no $ex: nothing archived" >&2; exit 1; }
+host=$(hostname -s)
+dest=/mnt/staging/agent-sessions/$host/
+[ "$host" = unit1 ] || dest=unit1:$dest
+rc=0
+rsync -a --exclude-from="$ex" -e 'ssh -o BatchMode=yes -o ConnectTimeout=10' "$@" "$HOME/.claude/projects/" "$dest" || rc=$?
+# 255 = ssh could not connect (off the LAN and Tailscale). The next daily run catches up.
+[ "$rc" -eq 255 ] && { echo "unit1 unreachable: skipped"; exit 0; }
+exit "$rc"

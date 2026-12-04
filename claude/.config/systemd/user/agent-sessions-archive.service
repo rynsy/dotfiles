@@ -1,0 +1,8 @@
+[Unit]
+Description=Copy Claude Code transcripts to the archive on unit1
+
+[Service]
+Type=oneshot
+ExecStart=%h/.claude/hooks/agent-sessions-archive
+
+# Logs: journalctl --user -u agent-sessions-archive

@@ -1,0 +1,10 @@
+[Unit]
+Description=Copy Claude Code transcripts to the archive on unit1 daily
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=30m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
