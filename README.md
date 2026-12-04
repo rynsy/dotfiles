@@ -53,7 +53,7 @@ Installs packages via winget and creates config symlinks manually (no Stow on Wi
 | `bash` | `~/.bashrc`, `~/.bash_profile` | Bash config sourcing shared shell config |
 | `shell` | `~/.config/shell/` | Shared config: aliases, env, path, secrets (used by zsh and bash) |
 | `powershell` | `~/.config/powershell/` | Cross-platform PowerShell profile with equivalent aliases |
-| `claude` | `~/.claude/` | Claude Code settings |
+| `claude` | `~/.claude/`, `~/.config/systemd/user/study-flush.*` | Claude Code settings, hooks, study-time tracking |
 | `tmux` | `~/.config/tmux/` | tmux.conf, sessionizer script, catppuccin theme |
 | `git` | `~/.gitconfig` | User, aliases, credential helpers |
 | `ssh` | `~/.ssh/config` | Dev host config |
@@ -89,6 +89,51 @@ stow -R <package>              # restow (remove + create)
 Shared shell config lives in `shell/.config/shell/config.d/` and is sourced by both zsh and bash. Platform-specific overrides (e.g., `alias.linux`, `path.darwin`) are loaded conditionally via `uname`. App configs (Ghostty, Alacritty) use the same platform-include pattern: a base config imports platform-specific files that are silently skipped if missing.
 
 `install.sh` handles both Arch Linux (pacman) and macOS (Homebrew). `install.ps1` is a standalone Windows script using winget. The two scripts are independent by design.
+
+## Study-time tracking
+
+Rough study time per day for the lifelog warehouse. In a Claude Code session that uses the
+`socratic-tutor` skill, each message you send appends one line to
+`~/.local/state/study/heartbeats.jsonl`: UTC timestamp, session id, host. No message text and no
+topic.
+
+Folders that must never be tracked are listed, one name per line, in `~/.config/study/skip-dirs`
+(not in this repo). A session whose path contains one of them records nothing. The file must
+exist, even if empty: without it the hook records nothing at all, so a new host stays off until
+you create it.
+
+| Piece | Where |
+|---|---|
+| Hook (`UserPromptSubmit`, `PostToolUse` on `Skill`) | `claude/.claude/hooks/study-heartbeat.sh` |
+| Posts unsent lines to `lifelog.home.rynsy.com` (kind `study_heartbeat`) | `claude/.claude/hooks/study-flush` |
+| Runs the flush every 15 minutes | `claude/.config/systemd/user/study-flush.{service,timer}` |
+| Checks both against a temp dir and a local listener | `claude/.claude/hooks/study-selftest` |
+
+State, all in `~/.local/state/study/`: `heartbeats.jsonl` (append-only), `sent` (how many of its
+lines are posted), `sessions/<id>` (an empty file per tutor session), `paused`.
+
+```bash
+# first time on a machine: link the new files, then turn the timer on
+~/dotfiles/sync.sh && \
+systemctl --user daemon-reload && \
+systemctl --user enable --now study-flush.timer
+
+# pause tracking (nothing is recorded while the file exists), and resume
+touch ~/.local/state/study/paused
+rm ~/.local/state/study/paused
+
+# stop sending (lines keep queueing and go out when the timer is back)
+systemctl --user disable --now study-flush.timer
+
+# send now, and see what the timer did
+~/.claude/hooks/study-flush
+journalctl --user -u study-flush -n 20
+```
+
+Off the LAN and Tailscale the POST fails and the lines stay queued; the endpoint upserts by id, so
+a repeat is harmless. The 5-minute rule (a slot with a message counts as 5 minutes) lives in
+lifelog's dbt (`silver.study_block`, `gold.study_daily`), not here. A session resumed with
+`--fork-session` gets a new id and is not counted until the skill loads again.
 
 ## What's Excluded
 

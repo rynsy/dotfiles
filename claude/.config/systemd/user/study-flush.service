@@ -1,0 +1,8 @@
+[Unit]
+Description=Post queued study heartbeats to lifelog
+
+[Service]
+Type=oneshot
+ExecStart=%h/.claude/hooks/study-flush
+
+# Logs: journalctl --user -u study-flush

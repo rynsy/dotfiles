@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# study-flush: post the heartbeats study-heartbeat.sh has queued to lifelog
+# (POST /v1/phone/records, kind study_heartbeat, id = <session>/<timestamp>).
+# heartbeats.jsonl is append-only; `sent` holds how many of its lines are
+# posted. A failed POST leaves `sent` alone, so the lines go out next time,
+# and the endpoint upserts by id, so a repeat is harmless.
+# Run by study-flush.timer every 15 minutes; safe to run by hand.
+set -u
+dir=${STUDY_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/study}
+url=${STUDY_FLUSH_URL:-https://lifelog.home.rynsy.com/v1/phone/records}
+file=$dir/heartbeats.jsonl
+batch=5000 # the endpoint's limit per call
+
+[ -s "$file" ] || exit 0
+exec 9>"$dir/flush.lock" && flock -n 9 || exit 0
+
+sent=$(cat "$dir/sent" 2>/dev/null)
+[[ $sent =~ ^[0-9]+$ ]] || sent=0
+while lines=$(tail -n "+$((sent + 1))" "$file" | head -n "$batch") && [ -n "$lines" ]; do
+  n=$(wc -l <<<"$lines")
+  # A line that is not a heartbeat is skipped, not retried forever.
+  body=$(jq -c -R -n '{kind: "study_heartbeat", records: [inputs | fromjson? | select(.ts and .session)
+    | {id: "\(.session)/\(.ts)", payload: {ts, session, host}}]}' <<<"$lines") || exit 1
+  if [ "$(jq '.records | length' <<<"$body")" -gt 0 ]; then
+    curl -fsS --max-time 20 -o /dev/null -H 'Content-Type: application/json' --data-binary @- "$url" <<<"$body"
+    rc=$?
+    # 22 is an HTTP error: the server answered and said no, which needs a look.
+    # Anything else is the network (off the LAN and Tailscale): wait for the next run.
+    [ $rc -eq 22 ] && { echo "study-flush: $url refused the batch; $n lines stay queued" >&2; exit 1; }
+    [ $rc -ne 0 ] && { echo "study-flush: $url unreachable; lines stay queued"; exit 0; }
+  fi
+  sent=$((sent + n))
+  echo "$sent" >"$dir/sent"
+  echo "study-flush: posted $n lines"
+done
