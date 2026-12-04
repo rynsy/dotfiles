@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# study-selftest: checks study-heartbeat.sh and study-flush against a temp dir
+# and a local listener that records POST bodies. Touches nothing real.
+set -u
+here=$(dirname "$(readlink -f "$0")")
+tmp=$(mktemp -d)
+trap 'kill "$stub" 2>/dev/null; rm -rf "$tmp"' EXIT
+export STUDY_STATE_DIR=$tmp/state
+export STUDY_SKIP_FILE=$tmp/skip-dirs
+printf 'private-a\nPrivate-B' >"$STUDY_SKIP_FILE"
+log=$STUDY_STATE_DIR/heartbeats.jsonl
+fails=0
+ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
+lines() { [ -f "$log" ] && wc -l <"$log" || echo 0; }
+hook() { out=$(printf '%s' "$1" | "$here/study-heartbeat.sh" 2>&1) && [ -z "$out" ]; }
+prompt() { printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","cwd":"%s","prompt":"%s"}' "$1" "${3:-/home/u/journal}" "$2"; }
+skill() { printf '{"hook_event_name":"PostToolUse","session_id":"%s","cwd":"/home/u/journal","tool_name":"Skill","tool_input":{"skill":"%s","args":"SECRET TOPIC"}}' "$1" "$2"; }
+
+ok "plain prompt, no tutor: silent, exit 0, 0 lines" 'hook "$(prompt plain "SECRET hello")" && [ "$(lines)" = 0 ]'
+ok "another skill loads: 0 lines" 'hook "$(skill plain ponytail)" && [ "$(lines)" = 0 ]'
+ok "Skill tool loads socratic-tutor: 1 line" 'hook "$(skill tutor-a socratic-tutor)" && [ "$(lines)" = 1 ]'
+ok "it loads again in that session: still 1" 'hook "$(skill tutor-a socratic-tutor)" && [ "$(lines)" = 1 ]'
+ok "prompt in that session: 2 lines" 'hook "$(prompt tutor-a "SECRET answer")" && [ "$(lines)" = 2 ]'
+ok "prompt in the other session: still 2" 'hook "$(prompt plain "SECRET again")" && [ "$(lines)" = 2 ]'
+ok "/socratic-tutor prompt in a new session: 3" 'hook "$(prompt tutor-b "/socratic-tutor SECRET")" && [ "$(lines)" = 3 ]'
+ok "its next plain prompt: 4" 'hook "$(prompt tutor-b "SECRET more")" && [ "$(lines)" = 4 ]'
+ok "/socratic-tutorial is not the skill: 4" 'hook "$(prompt other "/socratic-tutorial x")" && [ "$(lines)" = 4 ]'
+ok "a cwd under a skip-list folder is never tracked: 4" 'hook "$(prompt hub "/socratic-tutor x" "$HOME/code/private-a/app")" && hook "$(prompt hub2 "/socratic-tutor x" "$HOME/worktrees/PRIVATE-B/x")" && [ "$(lines)" = 4 ]'
+ok "no skip list: nothing is tracked: 4" 'STUDY_SKIP_FILE=$tmp/none hook "$(prompt tutor-a "SECRET y")" && [ "$(lines)" = 4 ]'
+ok "a session id that is not a plain name is dropped: 4" 'hook "$(prompt ../../x "/socratic-tutor x")" && [ "$(lines)" = 4 ]'
+ok "garbage and empty input: silent, exit 0, 4" 'hook "not json" && hook "" && [ "$(lines)" = 4 ]'
+touch "$STUDY_STATE_DIR/paused"
+ok "paused: 4" 'hook "$(prompt tutor-a "SECRET x")" && [ "$(lines)" = 4 ]'
+rm "$STUDY_STATE_DIR/paused"
+ok "every line has exactly ts, session, host" '[ "$(jq -c "keys" "$log" | sort -u)" = "[\"host\",\"session\",\"ts\"]" ]'
+ok "no message text or topic anywhere in the state dir" '! grep -rq SECRET "$STUDY_STATE_DIR"'
+
+# The listener: appends each POST body as one line to posts.jsonl; answers 500 while fail exists.
+python3 -I - "$tmp" <<'PY' &
+import http.server, os, sys
+tmp = sys.argv[1]
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        bad = os.path.exists(tmp + "/fail")
+        if not bad:
+            with open(tmp + "/posts.jsonl", "ab") as f: f.write(body.strip() + b"\n")
+        self.send_response(500 if bad else 200); self.end_headers(); self.wfile.write(b'{"stored":0}')
+    def log_message(self, *a): pass
+s = http.server.HTTPServer(("127.0.0.1", 0), H)
+with open(tmp + "/port.tmp", "w") as f: f.write(str(s.server_port))
+os.rename(tmp + "/port.tmp", tmp + "/port")
+s.serve_forever()
+PY
+stub=$!
+for _ in $(seq 50); do [ -s "$tmp/port" ] && break; sleep 0.1; done
+export STUDY_FLUSH_URL=http://127.0.0.1:$(cat "$tmp/port")/v1/phone/records
+posts() { [ -f "$tmp/posts.jsonl" ] && wc -l <"$tmp/posts.jsonl" || echo 0; }
+records() { jq -s 'map(.records | length) | add // 0' "$tmp/posts.jsonl"; }
+flush() { "$here/study-flush" >/dev/null 2>&1; }
+
+ok "flush posts the 4 queued lines in one call" 'flush && [ "$(posts)" = 1 ] && [ "$(records)" = 4 ] && [ "$(cat "$STUDY_STATE_DIR/sent")" = 4 ]'
+ok "the body is kind study_heartbeat, id session/ts, payload ts+session+host" \
+  'jq -e ".kind == \"study_heartbeat\" and (.records | all(.id == \"\(.payload.session)/\(.payload.ts)\" and (.payload | keys) == [\"host\",\"session\",\"ts\"]))" "$tmp/posts.jsonl" >/dev/null'
+ok "a second run posts nothing" 'flush && [ "$(posts)" = 1 ]'
+hook "$(prompt tutor-a x)"; hook "$(prompt tutor-b x)"
+touch "$tmp/fail"
+ok "HTTP 500: exit 1, the 2 new lines stay queued" '! flush && [ "$(posts)" = 1 ] && [ "$(cat "$STUDY_STATE_DIR/sent")" = 4 ]'
+rm "$tmp/fail"
+ok "unreachable: exit 0, still queued" 'STUDY_FLUSH_URL=http://127.0.0.1:1/x flush && [ "$(cat "$STUDY_STATE_DIR/sent")" = 4 ]'
+ok "back up: exactly the 2 queued lines go" 'flush && [ "$(posts)" = 2 ] && [ "$(records)" = 6 ] && [ "$(cat "$STUDY_STATE_DIR/sent")" = 6 ]'
+ok "and nothing more after that" 'flush && [ "$(posts)" = 2 ]'
+
+echo "$fails failed"
+[ "$fails" -eq 0 ]
