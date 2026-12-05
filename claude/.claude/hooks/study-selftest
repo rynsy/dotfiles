@@ -29,8 +29,16 @@ ok "a cwd under a skip-list folder is never tracked: 4" 'hook "$(prompt hub "/so
 ok "no skip list: nothing is tracked: 4" 'STUDY_SKIP_FILE=$tmp/none hook "$(prompt tutor-a "SECRET y")" && [ "$(lines)" = 4 ]'
 ok "a session id that is not a plain name is dropped: 4" 'hook "$(prompt ../../x "/socratic-tutor x")" && [ "$(lines)" = 4 ]'
 ok "garbage and empty input: silent, exit 0, 4" 'hook "not json" && hook "" && [ "$(lines)" = 4 ]'
+ok "/study-done: no line, and the session stops counting: 4" 'hook "$(prompt tutor-b "/study-done")" && hook "$(prompt tutor-b "SECRET after")" && [ "$(lines)" = 4 ]'
+ok "/socratic-tutor again restarts it: 6" 'hook "$(prompt tutor-b "/socratic-tutor SECRET")" && hook "$(prompt tutor-b "SECRET on")" && [ "$(lines)" = 6 ]'
+touch -d "-31 minutes" "$STUDY_STATE_DIR/sessions/tutor-b"
+ok "after 31 idle minutes a plain prompt is not counted: 6" 'hook "$(prompt tutor-b "SECRET later")" && [ "$(lines)" = 6 ]'
+ok "nor the one after it: 6" 'hook "$(prompt tutor-b "SECRET later2")" && [ "$(lines)" = 6 ]'
+touch -d "-31 minutes" "$STUDY_STATE_DIR/sessions/tutor-a"
+ok "skill reload after idle counts its message: 7" 'hook "$(skill tutor-a socratic-tutor)" && [ "$(lines)" = 7 ]'
+ok "29 idle minutes still counts: 8" 'touch -d "-29 minutes" "$STUDY_STATE_DIR/sessions/tutor-a" && hook "$(prompt tutor-a "SECRET z")" && [ "$(lines)" = 8 ]'
 touch "$STUDY_STATE_DIR/paused"
-ok "paused: 4" 'hook "$(prompt tutor-a "SECRET x")" && [ "$(lines)" = 4 ]'
+ok "paused: 8" 'hook "$(prompt tutor-a "SECRET x")" && [ "$(lines)" = 8 ]'
 rm "$STUDY_STATE_DIR/paused"
 ok "every line has exactly ts, session, host" '[ "$(jq -c "keys" "$log" | sort -u)" = "[\"host\",\"session\",\"ts\"]" ]'
 ok "no message text or topic anywhere in the state dir" '! grep -rq SECRET "$STUDY_STATE_DIR"'
@@ -59,16 +67,16 @@ posts() { [ -f "$tmp/posts.jsonl" ] && wc -l <"$tmp/posts.jsonl" || echo 0; }
 records() { jq -s 'map(.records | length) | add // 0' "$tmp/posts.jsonl"; }
 flush() { "$here/study-flush" >/dev/null 2>&1; }
 
-ok "flush posts the 4 queued lines in one call" 'flush && [ "$(posts)" = 1 ] && [ "$(records)" = 4 ] && [ "$(cat "$STUDY_STATE_DIR/sent")" = 4 ]'
+ok "flush posts the 8 queued lines in one call" 'flush && [ "$(posts)" = 1 ] && [ "$(records)" = 8 ] && [ "$(cat "$STUDY_STATE_DIR/sent")" = 8 ]'
 ok "the body is kind study_heartbeat, id session/ts, payload ts+session+host" \
   'jq -e ".kind == \"study_heartbeat\" and (.records | all(.id == \"\(.payload.session)/\(.payload.ts)\" and (.payload | keys) == [\"host\",\"session\",\"ts\"]))" "$tmp/posts.jsonl" >/dev/null'
 ok "a second run posts nothing" 'flush && [ "$(posts)" = 1 ]'
-hook "$(prompt tutor-a x)"; hook "$(prompt tutor-b x)"
+hook "$(prompt tutor-a x)"; hook "$(prompt tutor-b "/socratic-tutor x")"
 touch "$tmp/fail"
-ok "HTTP 500: exit 1, the 2 new lines stay queued" '! flush && [ "$(posts)" = 1 ] && [ "$(cat "$STUDY_STATE_DIR/sent")" = 4 ]'
+ok "HTTP 500: exit 1, the 2 new lines stay queued" '! flush && [ "$(posts)" = 1 ] && [ "$(cat "$STUDY_STATE_DIR/sent")" = 8 ]'
 rm "$tmp/fail"
-ok "unreachable: exit 0, still queued" 'STUDY_FLUSH_URL=http://127.0.0.1:1/x flush && [ "$(cat "$STUDY_STATE_DIR/sent")" = 4 ]'
-ok "back up: exactly the 2 queued lines go" 'flush && [ "$(posts)" = 2 ] && [ "$(records)" = 6 ] && [ "$(cat "$STUDY_STATE_DIR/sent")" = 6 ]'
+ok "unreachable: exit 0, still queued" 'STUDY_FLUSH_URL=http://127.0.0.1:1/x flush && [ "$(cat "$STUDY_STATE_DIR/sent")" = 8 ]'
+ok "back up: exactly the 2 queued lines go" 'flush && [ "$(posts)" = 2 ] && [ "$(records)" = 10 ] && [ "$(cat "$STUDY_STATE_DIR/sent")" = 10 ]'
 ok "and nothing more after that" 'flush && [ "$(posts)" = 2 ]'
 
 echo "$fails failed"
