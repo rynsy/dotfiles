@@ -12,6 +12,11 @@
 # until the skill loads again; a SessionStart hook that reads the transcript
 # would close that, if it ever matters.
 #
+# A tutor session stops counting after STUDY_IDLE_MINUTES (default 30) with no
+# message, or at once when Ryan types /study-done. Counting starts again when
+# the skill loads or a prompt starts with /socratic-tutor. The marker's mtime is
+# the last counted message.
+#
 # Pause: touch ~/.local/state/study/paused (rm it to resume).
 # Never blocks or fails a prompt: prints nothing and always exits 0.
 {
@@ -20,11 +25,12 @@
 
   # Only .tool_input.skill is read: .prompt is tested and dropped inside jq, and
   # the skill's args (the topic) are never looked at.
-  IFS=$'\x1f' read -r event sid cwd tutor < <(jq -r '
+  IFS=$'\x1f' read -r event sid cwd tutor done < <(jq -r '
     [ .hook_event_name // "", .session_id // "", .cwd // "",
       ( if .hook_event_name == "PostToolUse"
         then .tool_name == "Skill" and ((.tool_input.skill // "") | test("^([^:]+:)?socratic-tutor$"))
-        else (.prompt // "") | test("^/socratic-tutor(\\s|$)") end ) ] | join("\u001f")')
+        else (.prompt // "") | test("^/socratic-tutor(\\s|$)") end ),
+      ((.prompt // "") | test("^/study-done(\\s|$)")) ] | map(tostring) | join("\u001f")')
 
   [[ $sid =~ ^[A-Za-z0-9_-]+$ ]] || exit 0
   # Folders never tracked: one name per line in an untracked file, matched without case
@@ -37,15 +43,19 @@
   done <"$skip"
 
   marker=$dir/sessions/$sid
+  live=false
+  [ -e "$marker" ] && [ -z "$(find "$marker" -mmin "+${STUDY_IDLE_MINUTES:-30}")" ] && live=true
   case $event in
-    UserPromptSubmit) [ -e "$marker" ] || [ "$tutor" = true ] || exit 0 ;;
+    UserPromptSubmit)
+      [ "$done" = true ] && { rm -f "$marker"; exit 0; }
+      [ "$live" = true ] || [ "$tutor" = true ] || { rm -f "$marker"; exit 0; } ;;
     # The message that made the model load the skill was sent before the marker
-    # existed, so it gets its heartbeat here. Later loads add nothing.
-    PostToolUse) [ "$tutor" = true ] && [ ! -e "$marker" ] || exit 0 ;;
+    # was live, so it gets its heartbeat here. Loads in a live session add nothing.
+    PostToolUse) [ "$tutor" = true ] && [ "$live" = false ] || exit 0 ;;
     *) exit 0 ;;
   esac
 
-  mkdir -p "$dir/sessions" && : >"$marker" || exit 0
+  mkdir -p "$dir/sessions" && touch "$marker" || exit 0
   host=${HOSTNAME//[^A-Za-z0-9._-]/}
   TZ=UTC printf '{"ts":"%(%Y-%m-%dT%H:%M:%SZ)T","session":"%s","host":"%s"}\n' -1 "$sid" "$host" >>"$dir/heartbeats.jsonl"
 } >/dev/null 2>&1
