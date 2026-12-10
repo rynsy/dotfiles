@@ -9,8 +9,8 @@
 #
 # Local changes (dotfiles): it passes the command through unchanged when rewriting would
 # break it or its consumer — piped/redirected output (an rtk type sketch is not JSON), `;`,
-# subshells, heredocs, files under /tmp/claude-*, `tail` (rtk maps `tail -1 f` to
-# `rtk read -1 f`, which exits 127), auto mode (it refuses input a hook changed), and a hook
+# subshells, heredocs, files under /tmp/claude-*, tail/find/rg/diff and multi-file cat/head
+# (their rtk stand-ins diverge; see below), auto mode (it refuses input a hook changed), and a hook
 # whose hash no longer matches ~/.claude/hooks/.rtk-hook.sha256 (rtk itself then refuses to
 # run). A rewrite calls rtk by absolute path, so a shell without it on PATH still works.
 # Self-test: hooks-selftest.
@@ -59,7 +59,10 @@ PROBE=$(sed -E 's/[0-9]?>&[0-9]-?//g; s#[0-9]?>[[:space:]]*/dev/null##g' <<<"$CM
 case $PROBE in
   *'|'* | *'>'* | *'<'* | *';'* | *'$('* | *'`'* | *$'\n'* | */tmp/claude-*) exit 0 ;;
 esac
-grep -qE '(^|&&)[[:space:]]*tail([[:space:]]|$)' <<<"$CMD" && exit 0
+# Commands whose rtk stand-in behaves differently: `rtk read` takes one file (tail -1, cat a b
+# exit 127), rtk find rejects -newer/-perm/-exec, rtk grep is not rg, rtk diff exits 0 on a diff.
+grep -qE '(^|&&)[[:space:]]*(tail|find|rg|diff)([[:space:]]|$)' <<<"$CMD" && exit 0
+awk -v RS='&&' '$1 == "cat" || $1 == "head" { n = 0; for (i = 2; i <= NF; i++) if ($i !~ /^-/ && $(i-1) != "-n") n++; if (n > 1) exit 1 }' <<<"$CMD" || exit 0
 
 # Delegate all rewrite logic to the Rust binary.
 # rtk rewrite exits 1 when there's no rewrite — hook passes through silently.
