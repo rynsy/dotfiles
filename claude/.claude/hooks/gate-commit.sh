@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # PreToolUse(Bash): deny `git commit` in a repo that has `make check` unless the gate
 # passed on this exact tree. Run ~/.claude/hooks/gate in the repo to pass it.
+# Also denies `git commit -a/--all` in the journal vault's main checkout (stage by path there).
 # ponytail: each commit's repo is found from `git -C <dir>` or the last `cd <dir>` before it,
 # else the session cwd; a repo named by a shell expansion is denied. A commit run from a script,
 # alias or subshell elsewhere is not seen.
@@ -10,7 +11,7 @@ input=$(cat)
 cmd=$(jq -r '.tool_input.command // ""' <<<"$input")
 # Find a `git ... commit` in any segment of the command line: skip git's global options
 # (-c k=v, -C dir, --git-dir=...) and read the first real word as the subcommand.
-dirs=(); last_cd=""
+dirs=(); alls=(); last_cd=""
 while IFS= read -r segment; do
   read -ra words <<<"$segment"
   for ((i = 0; i < ${#words[@]}; i++)); do
@@ -25,7 +26,21 @@ while IFS= read -r segment; do
         *) break ;;
       esac
     done
-    if [ "${words[j]:-}" = commit ]; then dirs+=("${gdir:-${last_cd:-.}}"); fi
+    [ "${words[j]:-}" = commit ] || continue
+    dirs+=("${gdir:-${last_cd:-.}}")
+    # Does it stage everything? --all, or a short-flag cluster with `a` before any flag that
+    # takes a value (-am x stages all; -ma means message "a"). The value after -m/-F/-C/-c is skipped.
+    # ponytail: a quoted multi-word message containing a lone -a word reads as the flag.
+    all=0
+    for ((k = j + 1; k < ${#words[@]}; k++)); do
+      case ${words[k]} in
+        --all) all=1 ;;
+        -m|-F|-C|-c|-t|--message|--file|--author|--date|--template) k=$((k + 1)) ;;
+        --*) ;;
+        -*) flags=${words[k]#-}; flags=${flags%%[mFCct]*}; [[ $flags == *a* ]] && all=1 ;;
+      esac
+    done
+    alls+=("$all")
   done
 done < <(tr ';&|' '\n\n\n' <<<"$cmd")
 [ ${#dirs[@]} -gt 0 ] || exit 0
@@ -36,7 +51,8 @@ deny() {
   exit 0
 }
 
-for dir in "${dirs[@]}"; do
+for n in "${!dirs[@]}"; do
+  dir=${dirs[n]}
   case $dir in
     *'$'*|*'`'*) deny "Commit blocked: the repo is named by a shell expansion ($dir), so the gate cannot tell which tree is committed. Commit with a literal path (git -C /path commit ...), one command per repo after its gate." ;;
   esac
@@ -46,6 +62,13 @@ for dir in "${dirs[@]}"; do
   dir=${dir//\"/}
   [ -d "$dir" ] || continue
   repo=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || continue
+  # The vault's main checkout: other sessions leave uncommitted changes there, and -a sweeps them in.
+  if [ "${alls[n]}" = 1 ]; then
+    case $(readlink -f "$repo") in
+      "$(readlink -f "$HOME/journal")"|"$(readlink -f "$HOME/Documents/journal")")
+        deny "Commit blocked: git commit -a/--all in $repo would also commit other sessions' uncommitted changes. Stage your own files by path (git -C $repo add <paths>), then git commit without -a." ;;
+    esac
+  fi
   grep -qE '^check:' "$repo/Makefile" 2>/dev/null || continue
   stamp="$(git -C "$repo" rev-parse --git-dir)"
   case $stamp in /*) ;; *) stamp="$repo/$stamp" ;; esac

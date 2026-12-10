@@ -1,0 +1,10 @@
+[Unit]
+Description=Record agent-run metrics (scripts/agent-runs record 14) in the journal vault
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/journal
+ExecStart=%h/journal/scripts/agent-runs record 14
+
+# Writes metrics/agent-runs.csv and metrics/agent-prs.csv; does not commit (the vault sync does).
+# Logs: journalctl --user -u agent-runs-record

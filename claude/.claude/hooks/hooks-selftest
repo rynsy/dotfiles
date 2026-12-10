@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# hooks-selftest: feeds PreToolUse payloads to rtk-rewrite.sh and gate-commit.sh and checks
+# their decisions. Uses a temp HOME with throwaway git repos. Touches nothing real.
+set -u
+here=$(dirname "$(readlink -f "$0")")
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+fails=0
+ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
+payload() { jq -nc --arg c "$1" --arg cwd "${2:-$tmp}" --arg m "${3:-default}" \
+  '{tool_name: "Bash", tool_input: {command: $c}, cwd: $cwd, permission_mode: $m}'; }
+
+# --- rtk-rewrite.sh ---
+RTK=$(command -v rtk 2>/dev/null) || RTK=$HOME/.headroom/bin/rtk
+if [ -x "$RTK" ]; then
+  home=$tmp/rtk-home
+  mkdir -p "$home/.claude/hooks"
+  path=$(dirname "$RTK"):/usr/bin:/bin
+  rw() { out=$(payload "$1" "$tmp" "${2:-default}" | HOME=$home PATH=$path "$here/rtk-rewrite.sh" 2>/dev/null); jq -r '.hookSpecificOutput.updatedInput.command // empty' <<<"$out"; }
+  ok "git status is rewritten, rtk by absolute path" '[ "$(rw "git status")" = "$RTK git status" ]'
+  ok "an && chain is rewritten, every segment absolute" '[ "$(rw "git status && git diff")" = "$RTK git status && $RTK git diff" ]'
+  ok "2>&1 alone does not stop a rewrite" '[ "$(rw "git status 2>&1")" = "$RTK git status 2>&1" ]'
+  ok "piped curl passes through" '[ -z "$(rw "curl -s https://example.com/x.json | jq .")" ]'
+  ok "piped gh passes through" '[ -z "$(rw "gh pr list --json number | jq length")" ]'
+  ok "redirected output passes through" '[ -z "$(rw "git log -5 > out.txt")" ]'
+  ok "echo >> f && tail -1 f passes through" '[ -z "$(rw "echo hi >> f && tail -1 f")" ]'
+  ok "tail alone passes through (rtk read -1 exits 127)" '[ -z "$(rw "tail -n 5 f")" ]'
+  ok "; compound passes through" '[ -z "$(rw "git status; git diff")" ]'
+  ok "a file under /tmp/claude-* passes through" '[ -z "$(rw "cat /tmp/claude-1000/s/x/tasks/a.output")" ]'
+  ok "auto mode passes through" '[ -z "$(rw "git status" auto)" ]'
+  ok "a command rtk does not rewrite passes through" '[ -z "$(rw "sed -n 1p f")" ]'
+  printf '#!/usr/bin/env bash\n' >"$home/.claude/hooks/rtk-rewrite.sh"
+  echo "0000000000000000000000000000000000000000000000000000000000000000  rtk-rewrite.sh" >"$home/.claude/hooks/.rtk-hook.sha256"
+  ok "a stale rtk hook hash passes through" '[ -z "$(rw "git status")" ]'
+  (cd "$home/.claude/hooks" && sha256sum rtk-rewrite.sh >.rtk-hook.sha256)
+  ok "a matching rtk hook hash rewrites again" '[ "$(rw "git status")" = "$RTK git status" ]'
+  ok "no rtk anywhere: passes through" '[ -z "$(payload "git status" | HOME=$home PATH=/usr/bin:/bin "$here/rtk-rewrite.sh" 2>/dev/null)" ]'
+else
+  echo "skip rtk-rewrite.sh tests: rtk not found"
+fi
+
+# --- gate-commit.sh ---
+home=$tmp/gate-home
+for r in "$home/journal" "$tmp/other"; do git init -q "$r"; done
+gate() { out=$(payload "$1" "${2:-$tmp}" | HOME=$home "$here/gate-commit.sh"); jq -r '.hookSpecificOutput.permissionDecision // "allow"' <<<"${out:-"{}"}"; }
+ok "git -C ~/journal commit -am x: denied" '[ "$(gate "git -C $home/journal commit -am x")" = deny ]'
+ok "cd ~/journal && git commit --all -m x: denied" '[ "$(gate "cd ~/journal && git add a && git commit --all -m x")" = deny ]'
+ok "git commit -a -m x with cwd ~/journal: denied" '[ "$(gate "git commit -a -m x" "$home/journal")" = deny ]'
+ok "git commit --amend -a in ~/journal: denied" '[ "$(gate "git -C $home/journal commit --amend -a --no-edit")" = deny ]'
+ok "git commit -sam x in ~/journal: denied" '[ "$(gate "git -C $home/journal commit -sam x")" = deny ]'
+ok "git commit -m x in ~/journal: allowed" '[ "$(gate "git -C $home/journal commit -m x")" = allow ]'
+ok "git commit -ma (message a) in ~/journal: allowed" '[ "$(gate "git -C $home/journal commit -ma")" = allow ]'
+ok "git commit --amend in ~/journal: allowed" '[ "$(gate "git -C $home/journal commit --amend --no-edit")" = allow ]'
+ok "git commit -m x in another repo: allowed" '[ "$(gate "git commit -m x" "$tmp/other")" = allow ]'
+ok "git commit -am x in another repo: allowed" '[ "$(gate "git -C $tmp/other commit -am x")" = allow ]'
+printf 'check:\n\ttrue\n' >"$tmp/other/Makefile"
+ok "existing gate still denies an unchecked tree" '[ "$(gate "git -C $tmp/other commit -m x")" = deny ]'
+
+[ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
