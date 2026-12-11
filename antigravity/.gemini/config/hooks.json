@@ -1,0 +1,102 @@
+{
+  "tmux-status": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./hooks/tmux-status.sh",
+        "timeout": 5
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "./hooks/tmux-status.sh",
+        "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "ask_question",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./hooks/tmux-status.sh",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./hooks/tmux-status.sh",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "./hooks/tmux-status.sh",
+        "timeout": 5
+      }
+    ]
+  },
+  "session-start": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./hooks/session-start.sh",
+        "timeout": 20
+      }
+    ]
+  },
+  "gate-commit": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./hooks/gate-commit.sh",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  },
+  "stop-dirty": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "./hooks/stop-dirty.sh",
+        "timeout": 30
+      }
+    ]
+  },
+  "study-heartbeat": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "./hooks/study-heartbeat.sh",
+        "timeout": 5
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "read_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./hooks/study-heartbeat.sh",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
