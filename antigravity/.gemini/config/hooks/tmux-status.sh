@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Publishes Antigravity's state (@claude_state, shared with tmux.conf's status dot),
-# session title (@agy_title, from ConversationService), and session id (@agy_session,
-# for tmux-resurrect). Subagent conversations are ignored so they never clobber the pane.
+# session title (@agy_title, from local annotations / summaries / ConversationService),
+# and session id (@agy_session, for tmux-resurrect). Subagents are ignored.
 set -uo pipefail
 
 input=$(cat)
-IFS=$'\x1f' read -r event cid root_cid cwd inv_num term_reason transcript < <(
+IFS=$'\x1f' read -r event cid root_cid cwd inv_num term_reason transcript artifact_dir < <(
   jq -r '[
     .hookEventName // "",
     .conversationId // "",
@@ -13,8 +13,9 @@ IFS=$'\x1f' read -r event cid root_cid cwd inv_num term_reason transcript < <(
     .cwd // "",
     (.invocationNum // -1 | tostring),
     .terminationReason // "",
-    .transcriptPath // ""
-  ] | join("\u001f")' <<<"$input" 2>/dev/null || printf '\x1f\x1f\x1f\x1f-1\x1f\x1f'
+    .transcriptPath // "",
+    .artifactDirectoryPath // ""
+  ] | join("\u001f")' <<<"$input" 2>/dev/null || printf '\x1f\x1f\x1f\x1f-1\x1f\x1f\x1f'
 )
 
 emit_pass() {
@@ -32,16 +33,47 @@ if [ -n "$root_cid" ] && [ "$cid" != "$root_cid" ]; then
   emit_pass
 fi
 
+resolve_app_dir() {
+  if [ -n "$artifact_dir" ]; then
+    # artifactDirectoryPath is <app_dir>/brain/<conversationId>
+    dirname "$(dirname "$artifact_dir")"
+  else
+    printf '%s' "${ANTIGRAVITY_APP_DATA_DIR:-$HOME/.gemini/antigravity-cli}"
+  fi
+}
+
 fetch_title() {
-  [ -n "${ANTIGRAVITY_LS_ADDRESS:-}" ] && [ -n "${ANTIGRAVITY_CSRF_TOKEN:-}" ] || return 0
-  local body title
-  body=$(jq -nc --arg id "$cid" '{conversationId: $id}')
-  title=$(curl -fsS --max-time 1 -X POST \
-    "http://${ANTIGRAVITY_LS_ADDRESS}/product.v1.ConversationService/GetConversation" \
-    -H "Content-Type: application/json" \
-    -H "Connect-Protocol-Version: 1" \
-    -H "x-antigravity-csrf-token: ${ANTIGRAVITY_CSRF_TOKEN}" \
-    -d "$body" 2>/dev/null | jq -r '.annotations.title // empty' 2>/dev/null || true)
+  local app_dir pbtxt db title="" body
+  app_dir=$(resolve_app_dir)
+
+  # 1. Local annotations/<conversationId>.pbtxt (fastest; hooks don't inherit LS env vars)
+  if [[ "$cid" =~ ^[A-Za-z0-9_-]+$ ]]; then
+    pbtxt="$app_dir/annotations/$cid.pbtxt"
+    if [ -r "$pbtxt" ]; then
+      title=$(sed -n 's/^title:[[:space:]]*\(".*"\)[[:space:]]*$/\1/p' "$pbtxt" 2>/dev/null \
+        | head -n 1 \
+        | jq -r 'if type == "string" then . else empty end' 2>/dev/null || true)
+    fi
+
+    # 2. Local conversation_summaries.db fallback
+    db="$app_dir/conversation_summaries.db"
+    if [ -z "$title" ] && [ -r "$db" ] && command -v sqlite3 >/dev/null 2>&1; then
+      title=$(sqlite3 -readonly "$db" \
+        "SELECT title FROM conversation_summaries WHERE conversation_id = '$cid' LIMIT 1;" 2>/dev/null || true)
+    fi
+  fi
+
+  # 3. ConversationService HTTP fallback (when ANTIGRAVITY_LS_ADDRESS is present)
+  if [ -z "$title" ] && [ -n "${ANTIGRAVITY_LS_ADDRESS:-}" ] && [ -n "${ANTIGRAVITY_CSRF_TOKEN:-}" ]; then
+    body=$(jq -nc --arg id "$cid" '{conversationId: $id}')
+    title=$(curl -fsS --max-time 1 -X POST \
+      "http://${ANTIGRAVITY_LS_ADDRESS}/product.v1.ConversationService/GetConversation" \
+      -H "Content-Type: application/json" \
+      -H "Connect-Protocol-Version: 1" \
+      -H "x-antigravity-csrf-token: ${ANTIGRAVITY_CSRF_TOKEN}" \
+      -d "$body" 2>/dev/null | jq -r '.annotations.title // empty' 2>/dev/null || true)
+  fi
+
   title=$(printf '%s' "$title" | tr '\r\n\t' '   ' | sed 's/^ *//; s/ *$//')
   printf '%s' "$title"
 }
