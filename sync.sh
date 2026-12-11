@@ -7,11 +7,11 @@
 # touched: they are listed so you can merge them into the repo, then re-run.
 set -euo pipefail
 cd "$(dirname "$0")"
+git pull --rebase --autostash
+
 eval "$(grep '^PACKAGES=' install.sh)"
 # Packages listed in ~/.config/dotfiles/skip (untracked, per machine) are never stowed here.
 SKIP=" $(cat "$HOME/.config/dotfiles/skip" 2>/dev/null || true) "
-
-git pull --rebase --autostash
 
 drift=0
 for pkg in "${PACKAGES[@]}"; do

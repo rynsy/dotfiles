@@ -186,17 +186,32 @@ ls_addr="127.0.0.1:$(cat "$tmp/ls_port")"
 
 run_tmux_hook() {
   PATH="$mock_bin:$PATH" MOCK_TMUX_STATE="$tmux_state" TMUX_PANE="%17" \
-    ANTIGRAVITY_LS_ADDRESS="$ls_addr" ANTIGRAVITY_CSRF_TOKEN="tok" \
+    ANTIGRAVITY_LS_ADDRESS="${MOCK_LS_ADDR-$ls_addr}" ANTIGRAVITY_CSRF_TOKEN="${MOCK_CSRF-tok}" \
+    ANTIGRAVITY_APP_DATA_DIR="$tmp/agy-app" \
     "$here/tmux-status.sh" <<<"$1"
 }
 
+mkdir -p "$tmp/agy-app/annotations" "$tmp/agy-app/brain/conv-1" "$tmp/agy-app/brain/conv-pbtxt" "$tmp/agy-app/brain/conv-db"
+
 ok "tmux-status: SessionStart falls back to cwd basename before title exists" '
-  out=$(run_tmux_hook '\''{"hookEventName":"SessionStart","conversationId":"conv-1","rootConversationId":"conv-1","cwd":"/home/u/journal"}'\'')
+  out=$(run_tmux_hook "{\"hookEventName\":\"SessionStart\",\"conversationId\":\"conv-1\",\"rootConversationId\":\"conv-1\",\"cwd\":\"/home/u/journal\",\"artifactDirectoryPath\":\"$tmp/agy-app/brain/conv-1\"}")
   [ "$out" = "{}" ] && [ "$(cat "$tmux_state/p_@agy_title")" = "journal" ] && [ "$(cat "$tmux_state/p_@agy_session")" = "conv-1" ]
 '
+printf 'title:"Agy Setup"' >"$tmp/agy-app/annotations/conv-pbtxt.pbtxt"
+ok "tmux-status: reads title from annotations/<id>.pbtxt without LS env vars" '
+  out=$(MOCK_LS_ADDR="" MOCK_CSRF="" run_tmux_hook "{\"hookEventName\":\"PreInvocation\",\"conversationId\":\"conv-pbtxt\",\"rootConversationId\":\"conv-pbtxt\",\"invocationNum\":0,\"cwd\":\"/home/u/journal\",\"artifactDirectoryPath\":\"$tmp/agy-app/brain/conv-pbtxt\"}")
+  [ "$out" = "{}" ] && [ "$(cat "$tmux_state/p_@agy_title")" = "Agy Setup" ] && [ "$(cat "$tmux_state/w_@claude_state")" = "running" ]
+'
+if command -v sqlite3 >/dev/null 2>&1; then
+  sqlite3 "$tmp/agy-app/conversation_summaries.db" "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT); INSERT INTO conversation_summaries VALUES ('conv-db', 'DB Fallback Title');"
+  ok "tmux-status: falls back to conversation_summaries.db without LS env vars" '
+    out=$(MOCK_LS_ADDR="" MOCK_CSRF="" run_tmux_hook "{\"hookEventName\":\"PreInvocation\",\"conversationId\":\"conv-db\",\"rootConversationId\":\"conv-db\",\"invocationNum\":0,\"cwd\":\"/home/u/journal\",\"artifactDirectoryPath\":\"$tmp/agy-app/brain/conv-db\"}")
+    [ "$out" = "{}" ] && [ "$(cat "$tmux_state/p_@agy_title")" = "DB Fallback Title" ]
+  '
+fi
 printf 'Antigravity Hooks Setup' >"$tmp/title_conv-1"
-ok "tmux-status: PreInvocation(0) updates title from ConversationService and sets running" '
-  out=$(run_tmux_hook '\''{"hookEventName":"PreInvocation","conversationId":"conv-1","rootConversationId":"conv-1","invocationNum":0,"cwd":"/home/u/journal"}'\'')
+ok "tmux-status: PreInvocation(0) falls back to ConversationService when pbtxt absent" '
+  out=$(run_tmux_hook "{\"hookEventName\":\"PreInvocation\",\"conversationId\":\"conv-1\",\"rootConversationId\":\"conv-1\",\"invocationNum\":0,\"cwd\":\"/home/u/journal\",\"artifactDirectoryPath\":\"$tmp/agy-app/brain/conv-1\"}")
   [ "$out" = "{}" ] && [ "$(cat "$tmux_state/p_@agy_title")" = "Antigravity Hooks Setup" ] && [ "$(cat "$tmux_state/w_@claude_state")" = "running" ]
 '
 ok "tmux-status: PreToolUse(ask_question) sets input and emits allow" '
