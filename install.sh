@@ -29,7 +29,7 @@ case "$OS" in
 esac
 
 DOTFILES_DIR="$(cd "$(dirname "$0")" && pwd)"
-PACKAGES=(nvim zsh claude pi opencode git ssh tmux ghostty bash shell powershell alacritty)
+PACKAGES=(nvim zsh claude antigravity pi opencode git ssh tmux ghostty bash shell powershell alacritty)
 # Packages listed in ~/.config/dotfiles/skip (untracked, per machine) are never stowed here,
 # and their real files are never backed up/moved away.
 SKIP=" $(cat "$HOME/.config/dotfiles/skip" 2>/dev/null || true) "
@@ -166,6 +166,9 @@ check_conflict "$HOME/.claude/settings.json"
 check_conflict "$HOME/.claude/settings.local.json"
 for f in CLAUDE.md RTK.md hooks/tmux-status.sh hooks/rtk-rewrite.sh; do
   check_conflict "$HOME/.claude/$f"
+done
+for f in hooks.json hooks/tmux-status.sh hooks/session-start.sh hooks/gate-commit.sh hooks/stop-dirty.sh hooks/study-heartbeat.sh hooks/hooks-selftest; do
+  check_conflict "$HOME/.gemini/config/$f"
 done
 check_conflict "$HOME/.gitconfig"
 check_conflict "$HOME/.ssh/config"
