@@ -21,7 +21,7 @@ stow -R <package>              # restow (remove + create)
 
 ## Packages
 
-Stowed packages (defined in `install.sh`): `nvim`, `zsh`, `claude`, `git`, `ssh`, `tmux`, `ghostty`, `bash`, `shell`, `powershell`, `alacritty`
+Stowed packages (defined in `install.sh`): `nvim`, `zsh`, `claude`, `antigravity`, `pi`, `opencode`, `git`, `ssh`, `tmux`, `ghostty`, `bash`, `shell`, `powershell`, `alacritty`
 
 Additional packages not in install.sh: `aerospace` (macOS only), `kanata` (cross-platform key remapper, for home row mod experiments), `zmk` (git submodule -> `Adv360-Pro-ZMK`)
 

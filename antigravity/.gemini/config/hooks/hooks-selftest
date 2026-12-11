@@ -1,0 +1,250 @@
+#!/usr/bin/env bash
+# hooks-selftest: exercises all Antigravity hooks (gate-commit, stop-dirty,
+# study-heartbeat, session-start, tmux-status) and resurrect-claude.sh against
+# temp repos, a mock ConversationService HTTP server, and a mock tmux binary.
+# Touches nothing real.
+set -u
+
+here=$(dirname "$(readlink -f "$0")")
+repo_root=$(readlink -f "$here/../../../..")
+claude_hooks="$repo_root/claude/.claude/hooks"
+resurrect_script="$repo_root/tmux/.config/tmux/scripts/resurrect-claude.sh"
+tmp=$(mktemp -d)
+stub_pid=""
+trap '[ -n "$stub_pid" ] && kill "$stub_pid" 2>/dev/null || true; rm -rf "$tmp"' EXIT
+
+fails=0
+ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
+
+export CLAUDE_HOOKS_DIR="$claude_hooks"
+
+# --- 1. hooks.json validity ---
+ok "hooks.json is valid JSON" 'jq -e . "$here/../hooks.json" >/dev/null'
+ok "every command in hooks.json points to an executable script" '
+  all_ok=1
+  while IFS= read -r cmd; do
+    path="$here/../${cmd#./}"
+    [ -x "$path" ] || { echo "missing/not-exec: $path" >&2; all_ok=0; }
+  done < <(jq -r ".. | objects | .command? // empty" "$here/../hooks.json")
+  [ "$all_ok" = 1 ]
+'
+
+# --- 2. gate-commit.sh ---
+home=$tmp/gate-home
+mkdir -p "$home"
+for r in "$home/journal" "$tmp/other"; do git init -q "$r"; done
+printf 'check:\n\ttrue\n' >"$tmp/other/Makefile"
+
+gate_agy() {
+  local cmd=$1 cwd=${2:-$tmp}
+  jq -nc --arg c "$cmd" --arg cwd "$cwd" \
+    '{hookEventName: "PreToolUse", conversationId: "c1", rootConversationId: "c1", cwd: $cwd, toolCall: {id: "t1", name: "run_command", args: {CommandLine: $c}}}' \
+    | HOME=$home "$here/gate-commit.sh"
+}
+ok "gate-commit: git -C ~/journal commit -am x denied" \
+  '[ "$(gate_agy "git -C $home/journal commit -am x" | jq -r .decision)" = deny ]'
+ok "gate-commit: multi-line command with commit -am in ~/journal denied" \
+  '[ "$(gate_agy $'\''echo prep\ngit -C '"$home/journal"' commit -am x'\'' | jq -r .decision)" = deny ]'
+ok "gate-commit: git commit -m x in ~/journal allowed" \
+  '[ "$(gate_agy "git -C $home/journal commit -m x" | jq -r .decision)" = allow ]'
+ok "gate-commit: unchecked make check repo denied" \
+  '[ "$(gate_agy "git -C $tmp/other commit -m x" | jq -r .decision)" = deny ]'
+ok "gate-commit: non-git command returns explicit allow JSON" \
+  '[ "$(gate_agy "ls -la" | jq -r .decision)" = allow ]'
+
+# --- 3. stop-dirty.sh ---
+mkdir -p "$home/worktrees/app/feat"
+git -C "$home/worktrees/app/feat" init -q
+touch "$tmp/transcript.jsonl"
+sleep 1
+echo "dirty" >"$home/worktrees/app/feat/file.txt"
+
+stop_agy() {
+  local cid=$1 rcid=$2 cont=$3 reason=$4 cwd=$5
+  jq -nc --arg cid "$cid" --arg rcid "$rcid" --argjson cont "$cont" --arg tr "$reason" --arg tp "$tmp/transcript.jsonl" --arg cwd "$cwd" \
+    '{hookEventName: "Stop", conversationId: $cid, rootConversationId: $rcid, continuationActive: $cont, terminationReason: $tr, transcriptPath: $tp, cwd: $cwd}' \
+    | HOME=$home "$here/stop-dirty.sh"
+}
+ok "stop-dirty: uncommitted worktree edit returns continue" \
+  '[ "$(stop_agy c1 c1 false NO_TOOL_CALL "$home/worktrees/app/feat" | jq -r .decision)" = continue ]'
+ok "stop-dirty: continuationActive=true returns allow" \
+  '[ "$(stop_agy c1 c1 true NO_TOOL_CALL "$home/worktrees/app/feat" | jq -r .decision)" = allow ]'
+ok "stop-dirty: USER_CANCELED returns allow" \
+  '[ "$(stop_agy c1 c1 false USER_CANCELED "$home/worktrees/app/feat" | jq -r .decision)" = allow ]'
+ok "stop-dirty: subagent (cid != root_cid) returns allow" \
+  '[ "$(stop_agy sub1 c1 false NO_TOOL_CALL "$home/worktrees/app/feat" | jq -r .decision)" = allow ]'
+
+# --- 4. study-heartbeat.sh ---
+export STUDY_STATE_DIR=$tmp/study-state
+export STUDY_SKIP_FILE=$tmp/study-skip
+printf 'private-hub\n' >"$STUDY_SKIP_FILE"
+study_log=$STUDY_STATE_DIR/heartbeats.jsonl
+study_lines() { [ -f "$study_log" ] && wc -l <"$study_log" || echo 0; }
+
+study_pre() {
+  local cid=$1 rcid=$2 inv=$3 prompt=$4 cwd=${5:-/home/u/journal}
+  jq -nc --arg cid "$cid" --arg rcid "$rcid" --argjson inv "$inv" --arg p "$prompt" --arg cwd "$cwd" \
+    '{hookEventName: "PreInvocation", conversationId: $cid, rootConversationId: $rcid, invocationNum: $inv, lastUserInput: $p, cwd: $cwd}' \
+    | "$here/study-heartbeat.sh"
+}
+study_read() {
+  local cid=$1 rcid=$2 path=$3 cwd=${4:-/home/u/journal}
+  jq -nc --arg cid "$cid" --arg rcid "$rcid" --arg p "$path" --arg cwd "$cwd" \
+    '{hookEventName: "PostToolUse", conversationId: $cid, rootConversationId: $rcid, cwd: $cwd, toolCall: {id: "t1", name: "read_file", args: {Path: $p}}}' \
+    | "$here/study-heartbeat.sh"
+}
+ok "study-heartbeat: plain prompt returns {} and 0 lines" \
+  '[ "$(study_pre s1 s1 0 "SECRET hello")" = "{}" ] && [ "$(study_lines)" = 0 ]'
+ok "study-heartbeat: read_file socratic-tutor SKILL.md records 1 line" \
+  '[ "$(study_read s1 s1 /home/ryan/.gemini/config/skills/socratic-tutor/SKILL.md)" = "{}" ] && [ "$(study_lines)" = 1 ]'
+ok "study-heartbeat: invocationNum=0 in active tutor session records 2nd line" \
+  '[ "$(study_pre s1 s1 0 "SECRET answer")" = "{}" ] && [ "$(study_lines)" = 2 ]'
+ok "study-heartbeat: invocationNum=1 does not double-count" \
+  '[ "$(study_pre s1 s1 1 "SECRET answer")" = "{}" ] && [ "$(study_lines)" = 2 ]'
+ok "study-heartbeat: subagent does not record" \
+  '[ "$(study_pre sub1 s1 0 "/socratic-tutor SECRET")" = "{}" ] && [ "$(study_lines)" = 2 ]'
+ok "study-heartbeat: /socratic-tutor prompt in new session records 3rd line" \
+  '[ "$(study_pre s2 s2 0 "/socratic-tutor SECRET")" = "{}" ] && [ "$(study_lines)" = 3 ]'
+ok "study-heartbeat: /study-done stops counting" \
+  '[ "$(study_pre s2 s2 0 "/study-done")" = "{}" ] && [ "$(study_pre s2 s2 0 "SECRET after")" = "{}" ] && [ "$(study_lines)" = 3 ]'
+ok "study-heartbeat: skip-dir cwd is never tracked" \
+  '[ "$(study_pre s3 s3 0 "/socratic-tutor x" /home/u/code/private-hub/app)" = "{}" ] && [ "$(study_lines)" = 3 ]'
+ok "study-heartbeat: no prompt text leaked to state dir" \
+  '! grep -rq SECRET "$STUDY_STATE_DIR"'
+
+# --- 5. session-start.sh ---
+mkdir -p "$home/journal/scripts"
+cat <<'EOF' >"$home/journal/scripts/session-start"
+#!/usr/bin/env bash
+echo "BOARD: 3 open"
+EOF
+chmod +x "$home/journal/scripts/session-start"
+ok "session-start: injects systemMessage in ~/journal" \
+  '[ "$(jq -nc --arg cwd "$home/journal" '\''{hookEventName:"SessionStart",conversationId:"c1",rootConversationId:"c1",cwd:$cwd}'\'' | HOME=$home "$here/session-start.sh" | jq -r ".injectSteps[0].systemMessage.systemMessage")" = "BOARD: 3 open" ]'
+ok "session-start: returns {} outside ~/journal" \
+  '[ "$(jq -nc --arg cwd "$tmp/other" '\''{hookEventName:"SessionStart",conversationId:"c1",rootConversationId:"c1",cwd:$cwd}'\'' | HOME=$home "$here/session-start.sh")" = "{}" ]'
+ok "session-start: subagent returns {}" \
+  '[ "$(jq -nc --arg cwd "$home/journal" '\''{hookEventName:"SessionStart",conversationId:"sub",rootConversationId:"c1",cwd:$cwd}'\'' | HOME=$home "$here/session-start.sh")" = "{}" ]'
+
+# --- 6. tmux-status.sh (with mock ConversationService + mock tmux) ---
+mock_bin=$tmp/mock-bin
+mkdir -p "$mock_bin"
+tmux_state=$tmp/tmux-state
+mkdir -p "$tmux_state"
+
+cat <<'EOF' >"$mock_bin/tmux"
+#!/usr/bin/env bash
+state_dir="$MOCK_TMUX_STATE"
+cmd=$1; shift
+case "$cmd" in
+  set)
+    # set -p|-w -t %pane @key val
+    scope=$1; shift
+    [ "$1" = "-t" ] && shift 2
+    key=$1; val=$2
+    printf '%s' "$val" >"$state_dir/${scope#-}_${key}"
+    ;;
+  show-options)
+    # show-options -pv -t %pane @key
+    [ "$1" = "-pv" ] && shift
+    [ "$1" = "-t" ] && shift 2
+    key=$1
+    [ -f "$state_dir/p_${key}" ] && cat "$state_dir/p_${key}"
+    ;;
+  list-panes)
+    cat "$MOCK_TMUX_PANES"
+    ;;
+esac
+EOF
+chmod +x "$mock_bin/tmux"
+
+python3 -I - "$tmp" <<'PY' &
+import http.server, json, os, sys
+tmp = sys.argv[1]
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        cid = body.get("conversationId", "")
+        title = ""
+        tf = os.path.join(tmp, f"title_{cid}")
+        if os.path.exists(tf):
+            title = open(tf).read()
+        resp = json.dumps({"id": cid, "annotations": {"title": title}}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(resp)
+    def log_message(self, *a): pass
+s = http.server.HTTPServer(("127.0.0.1", 0), H)
+with open(tmp + "/ls_port.tmp", "w") as f: f.write(str(s.server_port))
+os.rename(tmp + "/ls_port.tmp", tmp + "/ls_port")
+s.serve_forever()
+PY
+stub_pid=$!
+for _ in $(seq 50); do [ -s "$tmp/ls_port" ] && break; sleep 0.1; done
+ls_addr="127.0.0.1:$(cat "$tmp/ls_port")"
+
+run_tmux_hook() {
+  PATH="$mock_bin:$PATH" MOCK_TMUX_STATE="$tmux_state" TMUX_PANE="%17" \
+    ANTIGRAVITY_LS_ADDRESS="$ls_addr" ANTIGRAVITY_CSRF_TOKEN="tok" \
+    "$here/tmux-status.sh" <<<"$1"
+}
+
+ok "tmux-status: SessionStart falls back to cwd basename before title exists" '
+  out=$(run_tmux_hook '\''{"hookEventName":"SessionStart","conversationId":"conv-1","rootConversationId":"conv-1","cwd":"/home/u/journal"}'\'')
+  [ "$out" = "{}" ] && [ "$(cat "$tmux_state/p_@agy_title")" = "journal" ] && [ "$(cat "$tmux_state/p_@agy_session")" = "conv-1" ]
+'
+printf 'Antigravity Hooks Setup' >"$tmp/title_conv-1"
+ok "tmux-status: PreInvocation(0) updates title from ConversationService and sets running" '
+  out=$(run_tmux_hook '\''{"hookEventName":"PreInvocation","conversationId":"conv-1","rootConversationId":"conv-1","invocationNum":0,"cwd":"/home/u/journal"}'\'')
+  [ "$out" = "{}" ] && [ "$(cat "$tmux_state/p_@agy_title")" = "Antigravity Hooks Setup" ] && [ "$(cat "$tmux_state/w_@claude_state")" = "running" ]
+'
+ok "tmux-status: PreToolUse(ask_question) sets input and emits allow" '
+  out=$(run_tmux_hook '\''{"hookEventName":"PreToolUse","conversationId":"conv-1","rootConversationId":"conv-1","toolCall":{"name":"ask_question"}}'\'')
+  [ "$out" = "{\"decision\":\"allow\"}" ] && [ "$(cat "$tmux_state/w_@claude_state")" = "input" ]
+'
+ok "tmux-status: PostToolUse restores running" '
+  out=$(run_tmux_hook '\''{"hookEventName":"PostToolUse","conversationId":"conv-1","rootConversationId":"conv-1"}'\'')
+  [ "$out" = "{}" ] && [ "$(cat "$tmux_state/w_@claude_state")" = "running" ]
+'
+printf '{"type":"PLANNER_RESPONSE","content":"All done."}\n' >"$tmp/t_done.jsonl"
+ok "tmux-status: Stop with non-question reply sets done" '
+  out=$(run_tmux_hook "{\"hookEventName\":\"Stop\",\"conversationId\":\"conv-1\",\"rootConversationId\":\"conv-1\",\"terminationReason\":\"NO_TOOL_CALL\",\"transcriptPath\":\"$tmp/t_done.jsonl\"}")
+  [ "$out" = "{\"decision\":\"allow\"}" ] && [ "$(cat "$tmux_state/w_@claude_state")" = "done" ]
+'
+printf '{"type":"PLANNER_RESPONSE","content":"Which option do you want?"}\n' >"$tmp/t_q.jsonl"
+ok "tmux-status: Stop with trailing question sets input" '
+  out=$(run_tmux_hook "{\"hookEventName\":\"Stop\",\"conversationId\":\"conv-1\",\"rootConversationId\":\"conv-1\",\"terminationReason\":\"NO_TOOL_CALL\",\"transcriptPath\":\"$tmp/t_q.jsonl\"}")
+  [ "$out" = "{\"decision\":\"allow\"}" ] && [ "$(cat "$tmux_state/w_@claude_state")" = "input" ]
+'
+ok "tmux-status: Stop with ERROR sets blocked" '
+  out=$(run_tmux_hook '\''{"hookEventName":"Stop","conversationId":"conv-1","rootConversationId":"conv-1","terminationReason":"ERROR"}'\'')
+  [ "$out" = "{\"decision\":\"allow\"}" ] && [ "$(cat "$tmux_state/w_@claude_state")" = "blocked" ]
+'
+ok "tmux-status: subagent does not overwrite pane title or state" '
+  printf "Subagent Title" >"$tmp/title_sub-9"
+  out=$(run_tmux_hook '\''{"hookEventName":"PreInvocation","conversationId":"sub-9","rootConversationId":"conv-1","invocationNum":0,"cwd":"/tmp"}'\'')
+  [ "$out" = "{}" ] && [ "$(cat "$tmux_state/p_@agy_title")" = "Antigravity Hooks Setup" ] && [ "$(cat "$tmux_state/w_@claude_state")" = "blocked" ]
+'
+
+# --- 7. resurrect-claude.sh (both claude and agy panes) ---
+cat <<'EOF' >"$tmp/panes.tsv"
+workspace	1	1	claude-uuid-1	
+workspace	2	1		agy-uuid-2
+workspace	3	1		
+EOF
+cat <<'EOF' >"$tmp/resurrect.txt"
+pane	workspace	1	1	:*	1	/home/ryan/journal	1	claude	:claude
+pane	workspace	2	1	:	1	/home/ryan/journal	1	agy	:agy
+pane	workspace	3	1	:	1	/home/ryan/journal	1	zsh	:zsh
+EOF
+PATH="$mock_bin:$PATH" MOCK_TMUX_PANES="$tmp/panes.tsv" "$resurrect_script" "$tmp/resurrect.txt"
+ok "resurrect: rewrites claude pane to --resume" \
+  'grep -q $'\''\t:claude --resume claude-uuid-1$'\'' "$tmp/resurrect.txt"'
+ok "resurrect: rewrites agy pane to --resume" \
+  'grep -q $'\''\t:agy --resume agy-uuid-2$'\'' "$tmp/resurrect.txt"'
+ok "resurrect: leaves zsh pane untouched" \
+  'grep -q $'\''\t:zsh$'\'' "$tmp/resurrect.txt"'
+
+echo "$fails failed"
+[ "$fails" -eq 0 ]
