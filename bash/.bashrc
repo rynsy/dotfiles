@@ -32,3 +32,7 @@ unset _shell_config
 command -v fzf &>/dev/null && eval "$(fzf --bash)"
 command -v zoxide &>/dev/null && eval "$(zoxide init --cmd cd bash)"
 command -v starship &>/dev/null && eval "$(starship init bash)"
+
+
+# Added by Antigravity CLI installer
+export PATH="/home/ryan/.local/bin:$PATH"
