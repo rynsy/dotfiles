@@ -62,4 +62,7 @@ ok "git commit -am x in another repo: allowed" '[ "$(gate "git -C $tmp/other com
 printf 'check:\n\ttrue\n' >"$tmp/other/Makefile"
 ok "existing gate still denies an unchecked tree" '[ "$(gate "git -C $tmp/other commit -m x")" = deny ]'
 
+# --- guard.sh (its own cases live in guard-selftest) ---
+ok "guard-selftest passes" '"$here/guard-selftest" >/dev/null'
+
 [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
