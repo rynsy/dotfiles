@@ -5,6 +5,16 @@
   "hooks": {
     "PreToolUse": [
       {
+        "matcher": "Bash|Read|Edit|Write|NotebookEdit|Grep|Glob|mcp__plugin_github_github__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/guard.sh",
+            "timeout": 15
+          }
+        ]
+      },
+      {
         "matcher": "Bash",
         "hooks": [
           {

@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# guard-selftest: pipe-test guard.sh with block and allow cases. No model involved.
+set -uo pipefail
+here=$(dirname "$(readlink -f "$0")")
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+export HOME=$T/home
+mkdir -p "$HOME/code/dev-stack" "$HOME/code/cdar" "$HOME/journal" "$HOME/Documents/journal-private" "$HOME/worktrees/dev-stack/fix" "$HOME/code/other" "$T/bin"
+# gh stub: `gh pr view N -R rynsy/journal --json files` lists research/ files for PR 1, a mix for PR 2.
+cat >"$T/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+case " $* " in *" view 1 "*) printf 'research/seeds/a.md\nresearch/seeds/a.sources.jsonl\n' ;; *" view 2 "*) printf 'research/x.md\nAGENTS.md\n' ;; esac
+STUB
+chmod +x "$T/bin/gh"; export PATH="$T/bin:$PATH"
+git -C "$HOME/code/dev-stack" init -q -b master && git -C "$HOME/code/dev-stack" remote add origin https://github.com/rynsy/dev-stack
+git -C "$HOME/code/other" init -q -b master && git -C "$HOME/code/other" remote add origin https://github.com/someone/else
+fail=0; n=0
+run() { # run <expect block|allow> <tool> <cwd> <json tool_input>
+  local out got
+  out=$(jq -n --arg t "$2" --arg c "$3" --argjson i "$4" '{tool_name:$t, cwd:$c, tool_input:$i}' | "$here/guard.sh")
+  if grep -q '"deny"' <<<"$out"; then got=block; else got=allow; fi
+  n=$((n + 1))
+  [ "$got" = "$1" ] || { fail=$((fail + 1)); echo "FAIL expected $1, got $got: $2 $4 (cwd $3)"; }
+}
+b() { run block "$@"; }; a() { run allow "$@"; }
+V=$HOME/journal; D=$HOME/code/dev-stack; W=$HOME/worktrees/dev-stack/fix
+# private
+P=$HOME/Documents/journal-private
+b Read "$V" '{"file_path":"'"$P"'/2026/12-03.md"}'
+b Grep "$V" '{"pattern":"x","path":"~/Documents/journal-private"}'
+b Bash "$V" '{"command":"cat ~/Documents/journal-private/*.md"}'
+b Bash "$P" '{"command":"ls"}'
+b Glob "$HOME" '{"pattern":"Documents/journal-private/**/*.md"}'
+a Read "$V" '{"file_path":"raw/2026-12-03 Journal ideas.md"}'
+a Bash "$V" '{"command":"ls Templates/JournalTemplate.md"}'
+a Bash "$V" '{"command":"echo journal-private is off limits"}'
+# hub
+b Read "$V" '{"file_path":"'"$HOME"'/code/cdar/README.md"}'
+b Bash "$V" '{"command":"grep -ri audit ~/code/cdar"}'
+b Glob "$V" '{"pattern":"**/*.md","path":"~/code/incpas"}'
+a Read "$HOME/code/cdar" '{"file_path":"'"$HOME"'/code/cdar/README.md"}'
+a Bash "$V" '{"command":"ls ~/code/cdarling"}'
+a Bash "$V" '{"command":"echo waiting on CDAR work"}'
+# code
+b Edit "$V" '{"file_path":"'"$D"'/README.md"}'
+b Write "$D" '{"file_path":"apps/x.yaml"}'
+a Edit "$W" '{"file_path":"'"$W"'/README.md"}'
+a Read "$D" '{"file_path":"README.md"}'
+echo "$HOME/code/other" >"$HOME/.claude-ok"; mkdir -p "$HOME/.claude"; echo "~/code/other" >"$HOME/.claude/guard-code-edit-ok"
+a Edit "$HOME" '{"file_path":"'"$HOME"'/code/other/main.c"}'
+a Edit "$HOME/code/cdar" '{"file_path":"'"$HOME"'/code/cdar/notes.md"}'
+# code, Bash writes
+b Bash "$V" '{"command":"sed -i s/a/b/ ~/code/dev-stack/README.md"}'
+b Bash "$D" '{"command":"echo x > apps/x.yaml"}'
+b Bash "$V" '{"command":"cat >> '"$D"'/x <<EOF"}'
+b Bash "$V" '{"command":"cp /tmp/x ~/code/dev-stack/apps/"}'
+b Bash "$D" '{"command":"rm -rf apps/old"}'
+b Bash "$V" '{"command":"printf x | tee ~/code/dev-stack/y"}'
+a Bash "$V" '{"command":"cp ~/code/dev-stack/README.md /tmp/r"}'
+a Bash "$D" '{"command":"git status 2>&1 | head; git worktree add ../x"}'
+a Bash "$V" '{"command":"git -C ~/code/dev-stack worktree remove --force ~/worktrees/dev-stack/fix"}'
+a Bash "$D" '{"command":"grep -rn foo . > /tmp/out"}'
+a Bash "$V" '{"command":"sed -n 1,5p ~/code/dev-stack/README.md"}'
+a Bash "$W" '{"command":"sed -i s/a/b/ README.md"}'
+a Bash "$HOME" '{"command":"echo x > ~/code/other/notes"}'
+a Bash "$D" '{"command":"jq \".items | length > 3\" f.json"}'
+a Bash "$D" '{"command":"git commit -m \"guard: a > b\""}'
+a Bash "$HOME/code" '{"command":"echo x > notes.txt"}'
+b Bash "$HOME/code" '{"command":"echo x > dev-stack/notes.txt"}'
+# push
+b Bash "$D" '{"command":"git push origin master"}'
+b Bash "$W" '{"command":"git -C '"$D"' push origin HEAD:master"}'
+b Bash "$D" '{"command":"git push"}'
+b Bash "$D" '{"command":"git add -A && git commit -m x && git push -q origin main"}'
+a Bash "$D" '{"command":"git push -u origin fix-typo"}'
+a Bash "$HOME/code/other" '{"command":"git push origin master"}'
+# merge (AGENTS.md merge authority, 2026-12-10)
+export GUARD_HOUR=12
+b Bash "$D" '{"command":"gh pr merge --squash"}'
+b Bash "$D" '{"command":"gh pr merge 12 --squash"}'
+a Bash "$D" '{"command":"gh pr merge 12 --squash --match-head-commit abc123"}'
+a Bash "$V" '{"command":"gh pr merge 5 -R rynsy/lifelog --squash --match-head-commit abc"}'
+a Bash "$V" '{"command":"gh pr merge https://github.com/rynsy/lifelog/pull/5 --match-head-commit abc"}'
+b Bash "$V" '{"command":"gh pr merge 5 -R rynsy/dotfiles --match-head-commit abc"}'
+b Bash "$V" '{"command":"gh pr merge 5 -R rynsy/INCPAS --match-head-commit abc"}'
+b Bash "$V" '{"command":"gh pr merge 5 -R someone/else --match-head-commit abc"}'
+b Bash "$HOME/code/cdar" '{"command":"gh pr merge 5 -R rynsy/lifelog --match-head-commit abc"}'
+a Bash "$V" '{"command":"gh pr merge 1 -R rynsy/journal --merge --match-head-commit abc"}'
+b Bash "$V" '{"command":"gh pr merge 2 -R rynsy/journal --merge --match-head-commit abc"}'
+b Bash "$V" '{"command":"gh pr merge 3 -R rynsy/journal --merge --match-head-commit abc"}'
+GUARD_HOUR=03 b Bash "$D" '{"command":"gh pr merge 12 --squash --match-head-commit abc123"}'
+GUARD_HOUR=08 a Bash "$D" '{"command":"gh pr merge 12 --squash --match-head-commit abc123"}'
+# GitHub MCP
+G=mcp__plugin_github_github__
+b ${G}merge_pull_request "$V" '{"owner":"rynsy","repo":"lifelog","pullNumber":5}'
+a ${G}merge_pull_request "$V" '{"owner":"rynsy","repo":"lifelog","pullNumber":5,"expectedHeadSha":"abc"}'
+b ${G}merge_pull_request "$V" '{"owner":"rynsy","repo":"dotfiles","pullNumber":5,"expectedHeadSha":"abc"}'
+b ${G}merge_pull_request "$V" '{"owner":"rynsy","repo":"journal","pullNumber":2,"expectedHeadSha":"abc"}'
+GUARD_HOUR=4 b ${G}merge_pull_request "$V" '{"owner":"rynsy","repo":"dev-stack","pullNumber":5,"expectedHeadSha":"abc"}'
+b ${G}push_files "$V" '{"owner":"rynsy","repo":"dev-stack","branch":"master","files":[]}'
+a ${G}push_files "$V" '{"owner":"rynsy","repo":"dev-stack","branch":"fix","files":[]}'
+b ${G}add_issue_comment "$V" '{"owner":"ggml-org","repo":"llama.cpp","issue_number":1,"body":"hi"}'
+b ${G}create_pull_request "$V" '{"owner":"someone","repo":"x","title":"t","head":"a","base":"main"}'
+a ${G}add_issue_comment "$V" '{"owner":"rynsy","repo":"dev-stack","issue_number":1,"body":"hi"}'
+a ${G}list_pull_requests "$V" '{"owner":"ggml-org","repo":"llama.cpp"}'
+# kubectl
+b Bash "$V" '{"command":"kubectl --context unit1 -n homelab patch deploy homepage -p {}"}'
+b Bash "$V" '{"command":"kubectl apply -f x.yaml"}'
+b Bash "$V" '{"command":"kubectl -n homelab set image deploy/homepage homepage=x:v2"}'
+b Bash "$V" '{"command":"kubectl --context=unit1 delete pod foo"}'
+a Bash "$V" '{"command":"kubectl --context unit1 get pods -A"}'
+a Bash "$V" '{"command":"kubectl -n homelab logs deploy/homepage | grep error"}'
+a Bash "$V" '{"command":"kubectl -n homelab describe pod x"}'
+# vault
+b Bash "$V" '{"command":"vault kv put secret/infra/homepage api_url=x"}'
+b Bash "$V" '{"command":"VAULT_TOKEN=$VAULT_ROOT_TOKEN vault kv get secret/x"}'
+a Bash "$V" '{"command":"vault kv patch secret/infra/homepage api_url=x"}'
+a Bash "$V" '{"command":"vault kv get secret/infra/homepage"}'
+# emit
+b Bash "$V" '{"command":"gh issue create -R ggml-org/llama.cpp --title t --body b"}'
+b Bash "$V" '{"command":"gh pr comment https://github.com/someone/x/pull/3 --body hi"}'
+b Bash "$HOME/code/other" '{"command":"gh pr create --fill"}'
+a Bash "$V" '{"command":"gh issue create -R rynsy/dev-stack --title t --body b"}'
+a Bash "$W" '{"command":"gh pr create --repo rynsy/dev-stack --fill"}'
+a Bash "$V" '{"command":"gh issue view 5 -R ggml-org/llama.cpp"}'
+a Bash "$V" '{"command":"gh project item-list 8 --owner rynsy --format json"}'
+echo "guard-selftest: $n cases, $fail failed"
+[ $fail = 0 ]
