@@ -3,3 +3,16 @@ alias ls='ls --color'
 alias wifi="nmcli dev wifi connect"
 alias navicat='QT_QPA_PLATFORM="wayland;xcb" /opt/navicat16-premium-en/AppRun'
 alias zig-wasm="zig build -Dtarget=wasm32-emscripten --sysroot '\$EMSDK/upstream/emscripten'"
+
+# Grokbot webhook. BEAN_SECRET is set in secrets.
+bean() {
+  [[ -z "$BEAN_SECRET" ]] && { echo "BEAN_SECRET not set"; return 1; }
+  local body t sig
+  body=$(jq -cn --arg t "$*" '{topic: $t}')
+  t=$(date +%s)
+  sig=$(printf '%s' "$t.$body" | openssl dgst -sha256 -hmac "$BEAN_SECRET" -hex | sed 's/^.*= //')
+  curl -sS -w "\nHTTP %{http_code}\n" -X POST https://api2.cursor.sh/automations/webhook/12434fd5-0653-546b-89b3-bc21b6d6495d \
+    -H "Content-Type: application/json" \
+    -H "X-Bean-Signature: t=$t,v1=$sig" \
+    -d "$body"
+}
