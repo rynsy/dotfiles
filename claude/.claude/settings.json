@@ -1,5 +1,9 @@
 {
   "permissions": {
+    "deny": [
+      "Read(//home/ryan/Documents/journal-private/**)",
+      "Edit(//home/ryan/Documents/journal-private/**)"
+    ],
     "defaultMode": "auto"
   },
   "hooks": {
@@ -168,9 +172,13 @@
     }
   },
   "effortLevel": "high",
+  "advisorModel": "fable",
+  "promptSuggestionEnabled": false,
+  "askUserQuestionTimeout": "never",
   "tui": "fullscreen",
   "skipWorkflowUsageWarning": true,
   "switchModelsOnFlag": false,
+  "autoContinueAtUsageLimit": true,
   "agentPushNotifEnabled": true,
   "skipAutoPermissionPrompt": true,
   "autoMode": {
