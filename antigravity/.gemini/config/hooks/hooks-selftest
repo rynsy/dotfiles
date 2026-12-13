@@ -90,7 +90,13 @@ study_pre() {
 study_read() {
   local cid=$1 rcid=$2 path=$3 cwd=${4:-/home/u/journal}
   jq -nc --arg cid "$cid" --arg rcid "$rcid" --arg p "$path" --arg cwd "$cwd" \
-    '{hookEventName: "PostToolUse", conversationId: $cid, rootConversationId: $rcid, cwd: $cwd, toolCall: {id: "t1", name: "read_file", args: {Path: $p}}}' \
+    '{hookEventName: "PostToolUse", conversationId: $cid, rootConversationId: $rcid, cwd: $cwd, error: "", toolCall: {id: "t1", name: "read_file", args: {Path: $p}}}' \
+    | "$here/study-heartbeat.sh"
+}
+study_view() {
+  local cid=$1 rcid=$2 path=$3 cwd=${4:-/home/u/journal}
+  jq -nc --arg cid "$cid" --arg rcid "$rcid" --arg p "$path" --arg cwd "$cwd" \
+    '{hookEventName: "PostToolUse", conversationId: $cid, rootConversationId: $rcid, cwd: $cwd, error: "", toolCall: {id: "t1", name: "view_file", args: {AbsolutePath: $p}}}' \
     | "$here/study-heartbeat.sh"
 }
 ok "study-heartbeat: plain prompt returns {} and 0 lines" \
@@ -109,6 +115,20 @@ ok "study-heartbeat: /study-done stops counting" \
   '[ "$(study_pre s2 s2 0 "/study-done")" = "{}" ] && [ "$(study_pre s2 s2 0 "SECRET after")" = "{}" ] && [ "$(study_lines)" = 3 ]'
 ok "study-heartbeat: skip-dir cwd is never tracked" \
   '[ "$(study_pre s3 s3 0 "/socratic-tutor x" /home/u/code/private-hub/app)" = "{}" ] && [ "$(study_lines)" = 3 ]'
+ok "study-heartbeat: skip-dir in workspacePaths blocks tracking even with safe cwd" '
+  out=$(jq -nc '\''{hookEventName:"PreInvocation",conversationId:"s4",rootConversationId:"s4",invocationNum:0,lastUserInput:"/socratic-tutor x",cwd:"/home/u/journal",workspacePaths:["/home/u/journal","/home/u/code/private-hub/app"]}'\'' | "$here/study-heartbeat.sh")
+  [ "$out" = "{}" ] && [ "$(study_lines)" = 3 ]
+'
+ok "study-heartbeat: view_file with AbsolutePath records 4th line" \
+  '[ "$(study_view 11111111-2222-3333-4444-555555555555 11111111-2222-3333-4444-555555555555 /home/ryan/.gemini/config/skills/socratic-tutor/SKILL.md)" = "{}" ] && [ "$(study_lines)" = 4 ]'
+ok "study-heartbeat: failed read_file (non-empty error) does not record" '
+  out=$(jq -nc '\''{hookEventName:"PostToolUse",conversationId:"s5",rootConversationId:"s5",cwd:"/home/u/journal",error:"permission denied",toolCall:{id:"t1",name:"read_file",args:{Path:"/home/ryan/.gemini/config/skills/socratic-tutor/SKILL.md"}}}'\'' | "$here/study-heartbeat.sh")
+  [ "$out" = "{}" ] && [ "$(study_lines)" = 4 ]
+'
+ok "study-heartbeat: leading whitespace on /socratic-tutor and /study-done works" '
+  [ "$(study_pre s6 s6 0 "  /socratic-tutor SECRET")" = "{}" ] && [ "$(study_lines)" = 5 ] \
+    && [ "$(study_pre s6 s6 0 "  /study-done")" = "{}" ] && [ "$(study_pre s6 s6 0 "SECRET after")" = "{}" ] && [ "$(study_lines)" = 5 ]
+'
 ok "study-heartbeat: no prompt text leaked to state dir" \
   '! grep -rq SECRET "$STUDY_STATE_DIR"'
 
