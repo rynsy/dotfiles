@@ -108,25 +108,37 @@ Shared shell config lives in `shell/.config/shell/config.d/` and is sourced by b
 
 ## Study-time tracking
 
-Rough study time per day for the lifelog warehouse. In a Claude Code session that uses the
-`socratic-tutor` skill, each message you send appends one line to
+Rough study time per day for the lifelog warehouse. In a Claude Code or Antigravity session that
+uses the `socratic-tutor` skill, each message you send appends one line to
 `~/.local/state/study/heartbeats.jsonl`: UTC timestamp, session id, host. No message text and no
 topic.
 
 Folders that must never be tracked are listed, one name per line, in `~/.config/study/skip-dirs`
-(not in this repo). A session whose path contains one of them records nothing. The file must
-exist, even if empty: without it the hook records nothing at all, so a new host stays off until
-you create it.
+(not in this repo). A session whose path (or any Antigravity `workspacePaths` entry) contains one
+of them records nothing. The file must exist, even if empty: without it the hook records nothing at
+all, so a new host stays off until you create it.
 
 | Piece | Where |
 |---|---|
-| Hook (`UserPromptSubmit`, `PostToolUse` on `Skill`) | `claude/.claude/hooks/study-heartbeat.sh` |
+| Claude Code hook (`UserPromptSubmit`, `PostToolUse` on `Skill`) | `claude/.claude/hooks/study-heartbeat.sh` |
+| Antigravity adapter (`PreInvocation`, `PostToolUse` on `read_file\|view_file`) | `antigravity/.gemini/config/hooks/study-heartbeat.sh` |
 | Posts unsent lines to `lifelog.home.rynsy.com` (kind `study_heartbeat`) | `claude/.claude/hooks/study-flush` |
 | Runs the flush every 15 minutes | `claude/.config/systemd/user/study-flush.{service,timer}` |
-| Checks both against a temp dir and a local listener | `claude/.claude/hooks/study-selftest` |
+| Self-tests against temp dirs and local listeners | `claude/.claude/hooks/study-selftest`, `antigravity/.gemini/config/hooks/hooks-selftest` |
 
 State, all in `~/.local/state/study/`: `heartbeats.jsonl` (append-only), `sent` (how many of its
 lines are posted), `sessions/<id>` (an empty file per tutor session), `paused`.
+
+Session boundaries (both Claude Code and Antigravity): a tutor session stops counting after 30 idle
+minutes (`STUDY_IDLE_MINUTES`) or immediately on `/study-done`, and restarts on `/socratic-tutor`
+or a fresh skill load. When resuming an older tutor conversation after >30 minutes idle, start the
+resumed turn with `/socratic-tutor` to resume counting.
+
+Antigravity skill path note: do not symlink `~/.gemini/config/skills/socratic-tutor` into
+`~/.agents/skills/` (which `npx skills add -g` does by default). Antigravity's built-in protection
+boundary denies `read_file` on resolved paths under `~/.agents/`, which prevents both natural-language
+skill loading and `PostToolUse` tracking. Keep a real directory at
+`~/.gemini/config/skills/socratic-tutor/` or symlink it to `~/.claude/skills/socratic-tutor`.
 
 ```bash
 # first time on a machine: link the new files, then turn the timer on
