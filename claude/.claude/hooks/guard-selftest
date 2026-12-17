@@ -89,6 +89,8 @@ b Bash "$V" '{"command":"gh pr merge 2 -R rynsy/journal --merge --match-head-com
 b Bash "$V" '{"command":"gh pr merge 3 -R rynsy/journal --merge --match-head-commit abc"}'
 GUARD_HOUR=03 b Bash "$D" '{"command":"gh pr merge 12 --squash --match-head-commit abc123"}'
 GUARD_HOUR=08 a Bash "$D" '{"command":"gh pr merge 12 --squash --match-head-commit abc123"}'
+GUARD_HOUR=08 a Bash "$V" '{"command":"cd '"$D"' && gh pr merge 12 --squash --match-head-commit abc123"}'
+GUARD_HOUR=03 b Bash "$V" '{"command":"cd '"$D"' && gh pr merge 12 --squash --match-head-commit abc123"}'
 # GitHub MCP
 G=mcp__plugin_github_github__
 b ${G}merge_pull_request "$V" '{"owner":"rynsy","repo":"lifelog","pullNumber":5}'
