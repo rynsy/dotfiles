@@ -11,8 +11,8 @@
 #   merge     merge authority as decided 2026-12-10 (AGENTS.md), for        [R46 R47]
 #             gh pr merge and the GitHub MCP merge tool:
 #               explicit PR + pinned head sha; rynsy repos only; never from a
-#               client hub; never dotfiles or INCPAS; journal only when every
-#               changed file is under research/; dev-stack not 02:00-08:00 ET
+#               client hub; never dotfiles or INCPAS; journal unless it touches
+#               AGENTS.md, CLAUDE.md, .githooks/, .claude/, .github/; dev-stack not 02:00-08:00 ET
 #   kubectl   no kubectl apply/patch/edit/replace/set/create/delete/scale   [R49]
 #   vault     no `vault kv put` (wipes sibling fields); no root token       [R56 R58]
 #   emit      no issue/PR/comment/review writes to repos not owned by rynsy [R91]
@@ -56,8 +56,9 @@ merge_policy() {
     dotfiles|incpas) deny merge "rynsy/$repo is outside agent merge authority; Ryan merges it." ;;
     journal)
       files=$(gh pr view "$pr" -R rynsy/journal --json files --jq '.files[].path' 2>/dev/null)
-      if [ -z "$files" ] || grep -qv '^research/' <<<"$files"; then
-        deny merge "journal PRs are Ryan's to merge unless every changed file is under research/."
+      [ -n "$files" ] || deny merge "Couldn't list this journal PR's files; Ryan merges it."
+      if grep -qE '^(AGENTS\.md|CLAUDE\.md|\.githooks/|\.claude/|\.github/)' <<<"$files"; then
+        deny merge "journal PRs touching AGENTS.md, CLAUDE.md, .githooks/, .claude/ or .github/ are Ryan's to merge."
       fi
       ;;
     dev-stack)

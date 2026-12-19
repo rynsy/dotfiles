@@ -8,7 +8,7 @@ mkdir -p "$HOME/code/dev-stack" "$HOME/code/cdar" "$HOME/journal" "$HOME/Documen
 # gh stub: `gh pr view N -R rynsy/journal --json files` lists research/ files for PR 1, a mix for PR 2.
 cat >"$T/bin/gh" <<'STUB'
 #!/usr/bin/env bash
-case " $* " in *" view 1 "*) printf 'research/seeds/a.md\nresearch/seeds/a.sources.jsonl\n' ;; *" view 2 "*) printf 'research/x.md\nAGENTS.md\n' ;; esac
+case " $* " in *" view 1 "*) printf 'research/seeds/a.md\nresearch/seeds/a.sources.jsonl\n' ;; *" view 2 "*) printf 'research/x.md\nAGENTS.md\n' ;; *" view 4 "*) printf 'scripts/status\nraw/x.md\n' ;; esac
 STUB
 chmod +x "$T/bin/gh"; export PATH="$T/bin:$PATH"
 git -C "$HOME/code/dev-stack" init -q -b master && git -C "$HOME/code/dev-stack" remote add origin https://github.com/rynsy/dev-stack
@@ -87,6 +87,7 @@ b Bash "$HOME/code/cdar" '{"command":"gh pr merge 5 -R rynsy/lifelog --match-hea
 a Bash "$V" '{"command":"gh pr merge 1 -R rynsy/journal --merge --match-head-commit abc"}'
 b Bash "$V" '{"command":"gh pr merge 2 -R rynsy/journal --merge --match-head-commit abc"}'
 b Bash "$V" '{"command":"gh pr merge 3 -R rynsy/journal --merge --match-head-commit abc"}'
+a Bash "$V" '{"command":"gh pr merge 4 -R rynsy/journal --merge --match-head-commit abc"}'
 GUARD_HOUR=03 b Bash "$D" '{"command":"gh pr merge 12 --squash --match-head-commit abc123"}'
 GUARD_HOUR=08 a Bash "$D" '{"command":"gh pr merge 12 --squash --match-head-commit abc123"}'
 GUARD_HOUR=08 a Bash "$V" '{"command":"cd '"$D"' && gh pr merge 12 --squash --match-head-commit abc123"}'
