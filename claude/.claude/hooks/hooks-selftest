@@ -76,11 +76,12 @@ chmod +x "$gbin/grok"
 echo '{"hooks":[{"event":"pre_tool_use","target":"$HOME/.claude/hooks/guard.sh","compatibilityStatus":"enabled"}]}' >"$tmp/inspect-on.json"
 echo '{"hooks":[]}' >"$tmp/inspect-off.json"
 grokw() { PATH="$gbin:$PATH" GROK_INSPECT=${INSPECT:-$tmp/inspect-on.json} CLAUDE_HOOKS_DIR=${HOOKS:-$here} "$gu" "$@" 2>&1; }
-ok "grok-unattended: plan mode by default" '[ "$(grokw "q")" = "--permission-mode plan --no-memory -p q" ]'
+ok "grok-unattended: plan mode and read-only sandbox by default" '[ "$(grokw "q")" = "--permission-mode plan --sandbox read-only --no-memory -p q" ]'
 ok "grok-unattended: GROK_WRITE=1 runs auto mode when guard.sh is loaded" '[ "$(GROK_WRITE=1 grokw "q")" = "--permission-mode auto --no-memory -p q" ]'
 ok "grok-unattended: write mode refused when Grok does not load guard.sh" '! INSPECT=$tmp/inspect-off.json GROK_WRITE=1 grokw "q" >/dev/null'
 ok "grok-unattended: write mode refused when guard.sh lacks the Grok tool names" '! HOOKS=$tmp/noguard GROK_WRITE=1 grokw "q" >/dev/null'
 ok "grok-unattended: --always-approve refused" '! grokw "q" --always-approve >/dev/null'
+ok "grok-unattended: --sandbox override refused" '! grokw "q" --sandbox=disabled >/dev/null'
 ok "grok-unattended: --permission-mode refused" '! GROK_WRITE=1 grokw "q" --permission-mode=bypassPermissions >/dev/null'
 
 [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
