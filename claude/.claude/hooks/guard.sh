@@ -19,11 +19,14 @@
 #             (gh CLI and GitHub MCP)
 # Other lanes: Antigravity calls this through antigravity/.gemini/config/hooks/guard.sh;
 # the Grok CLI loads it from ~/.claude/settings.json (tool names mapped below).
+# Every block appends one line to ${XDG_STATE_HOME:-~/.local/state}/agent-guard/denies.jsonl.
 # Test: guard-selftest.
 set -uo pipefail
 input=$(cat)
 tool=$(jq -r '.tool_name // ""' <<<"$input")
 cwd=$(jq -r '.cwd // ""' <<<"$input")
+# Lane, for the deny log only: an adapter names itself in GUARD_LANE; Claude Code sets CLAUDE_PROJECT_DIR.
+tool0=$tool; lane=${GUARD_LANE:-${CLAUDE_PROJECT_DIR:+claude}}
 # The Grok CLI runs this hook through its Claude-settings compatibility, under its own tool names.
 case $tool in
   run_terminal_command|Shell) tool=Bash ;;
@@ -32,9 +35,15 @@ case $tool in
   list_dir) tool=Glob ;;
   grep) tool=Grep ;;
 esac
+[ "$tool" = "$tool0" ] || lane=${GUARD_LANE:-grok}
+lane=${lane:-unknown}
 H=${HOME%/}
 
 deny() {
+  # Count the block: time, rule, lane, tool, cwd. Never the command, a path or the reason.
+  { d=${XDG_STATE_HOME:-$HOME/.local/state}/agent-guard && mkdir -p "$d" \
+    && jq -nc --arg at "$(date -u +%FT%TZ)" --arg rule "$1" --arg lane "$lane" --arg tool "$tool0" --arg cwd "$cwd" \
+      '{at: $at, rule: $rule, lane: $lane, tool: $tool, cwd: $cwd}' >>"$d/denies.jsonl"; } 2>/dev/null || true
   jq -n --arg r "Blocked by guard.sh ($1): $2" \
     '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
   exit 0

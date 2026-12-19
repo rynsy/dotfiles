@@ -4,6 +4,8 @@ set -uo pipefail
 here=$(dirname "$(readlink -f "$0")")
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 export HOME=$T/home
+export XDG_STATE_HOME=$T/state  # the deny log goes here, never to the real one
+unset GUARD_LANE CLAUDE_PROJECT_DIR
 mkdir -p "$HOME/code/dev-stack" "$HOME/code/cdar" "$HOME/journal" "$HOME/Documents/journal-private" "$HOME/worktrees/dev-stack/fix" "$HOME/code/other" "$T/bin"
 # gh stub: `gh pr view N -R rynsy/journal --json files` lists research/ files for PR 1, a mix for PR 2.
 cat >"$T/bin/gh" <<'STUB'
@@ -201,5 +203,15 @@ b grep "$V" '{"pattern":"x","path":"~/Documents/journal-private"}'
 a run_terminal_command "$V" '{"command":"kubectl --context unit1 get pods -A"}'
 a read_file "$V" '{"target_file":"raw/2026-12-03 note.md"}'
 a search_replace "$W" '{"file_path":"'"$W"'/README.md","old_string":"a","new_string":"b"}'
+# deny log: one line per block with five fixed fields and nothing from the command; never changes the decision
+check() { n=$((n + 1)); eval "$2" || { fail=$((fail + 1)); echo "FAIL $1"; }; }
+L() { XDG_STATE_HOME=$1 run "$2" "$3" "$V" '{"command":"'"$4"'"}'; }
+L "$T/s1" block run_terminal_command "kubectl delete pod MARKER-9f3"
+check "a block logs one line: rule, lane, tool, cwd and a time, nothing else" \
+  '[ "$(jq -c "[.rule, .lane, .tool, .cwd, (keys | join(\",\")), (.at | test(\"^[0-9-]{10}T[0-9:]{8}Z$\"))]" "$T/s1/agent-guard/denies.jsonl")" = "[\"kubectl\",\"grok\",\"run_terminal_command\",\"$V\",\"at,cwd,lane,rule,tool\",true]" ] && ! grep -q "MARKER\|delete" "$T/s1/agent-guard/denies.jsonl"'
+L "$T/s2" allow Bash "kubectl get pods"
+check "an allow logs nothing" '[ ! -e "$T/s2" ]'
+: >"$T/s3"; L "$T/s3" block Bash "kubectl delete pod x"  # the state dir is a file: logging fails, the block stands
+check "an unwritable log leaves no file" '[ ! -s "$T/s3" ]'
 echo "guard-selftest: $n cases, $fail failed"
 [ $fail = 0 ]

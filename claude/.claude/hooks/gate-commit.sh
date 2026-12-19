@@ -47,6 +47,13 @@ done < <(tr ';&|' '\n\n\n' <<<"$cmd")
 cwd=$(jq -r '.cwd // empty' <<<"$input")
 
 deny() {
+  local tool lane d
+  tool=$(jq -r '.tool_name // ""' <<<"$input"); lane=${GUARD_LANE:-${CLAUDE_PROJECT_DIR:+claude}}
+  case $tool in run_terminal_command|Shell) lane=${GUARD_LANE:-grok} ;; esac; lane=${lane:-unknown}
+  # Count the block: time, rule, lane, tool, cwd. Never the command, a path or the reason.
+  { d=${XDG_STATE_HOME:-$HOME/.local/state}/agent-guard && mkdir -p "$d" \
+    && jq -nc --arg at "$(date -u +%FT%TZ)" --arg rule "gate" --arg lane "$lane" --arg tool "$tool" --arg cwd "$cwd" \
+      '{at: $at, rule: $rule, lane: $lane, tool: $tool, cwd: $cwd}' >>"$d/denies.jsonl"; } 2>/dev/null || true
   jq -n --arg r "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
   exit 0
 }
