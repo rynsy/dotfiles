@@ -6,6 +6,8 @@ here=$(dirname "$(readlink -f "$0")")
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 fails=0
+export XDG_STATE_HOME=$tmp/state  # the deny log goes here, never to the real one
+unset GUARD_LANE CLAUDE_PROJECT_DIR
 ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
 payload() { jq -nc --arg c "$1" --arg cwd "${2:-$tmp}" --arg m "${3:-default}" \
   '{tool_name: "Bash", tool_input: {command: $c}, cwd: $cwd, permission_mode: $m}'; }
@@ -61,6 +63,7 @@ ok "git commit -m x in another repo: allowed" '[ "$(gate "git commit -m x" "$tmp
 ok "git commit -am x in another repo: allowed" '[ "$(gate "git -C $tmp/other commit -am x")" = allow ]'
 printf 'check:\n\ttrue\n' >"$tmp/other/Makefile"
 ok "existing gate still denies an unchecked tree" '[ "$(gate "git -C $tmp/other commit -m x")" = deny ]'
+ok "gate denies are logged as rule gate, without the command" 'jq -es "length > 0 and all(.rule == \"gate\" and .lane == \"unknown\" and .tool == \"Bash\" and (keys | length) == 5)" "$XDG_STATE_HOME/agent-guard/denies.jsonl" >/dev/null && ! grep -q commit "$XDG_STATE_HOME/agent-guard/denies.jsonl"'
 
 # --- guard.sh (its own cases live in guard-selftest) ---
 ok "guard-selftest passes" '"$here/guard-selftest" >/dev/null'

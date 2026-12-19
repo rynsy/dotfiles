@@ -35,7 +35,7 @@ esac
 
 claude_in=$(jq -nc --arg tp "$transcript" --arg cwd "$cwd" \
   '{stop_hook_active: false, transcript_path: $tp, cwd: $cwd}')
-out=$(printf '%s' "$claude_in" | "$stop_script" 2>/dev/null || true)
+out=$(printf '%s' "$claude_in" | GUARD_LANE=antigravity "$stop_script" 2>/dev/null || true)
 
 decision=$(jq -r '.decision // empty' <<<"${out:-"{}"}" 2>/dev/null || true)
 if [ "$decision" = "block" ]; then

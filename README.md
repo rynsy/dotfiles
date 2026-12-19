@@ -109,6 +109,10 @@ Limits to know:
 - The GitHub MCP rules (merge, push, emit) apply to Claude Code's GitHub plugin only. Neither
   other CLI has a GitHub MCP server configured; add the rules before adding one.
 
+Every block by `guard.sh`, the commit gate or `stop-dirty.sh` appends one JSON line to
+`${XDG_STATE_HOME:-~/.local/state}/agent-guard/denies.jsonl`: `at` (UTC), `rule`, `lane`, `tool`, `cwd`.
+It never holds the command, a file path or the reason. Count with `jq -r .rule denies.jsonl | sort | uniq -c`.
+
 **Grok, unattended.** `shell/.local/bin/grok-unattended "<prompt>"` runs Grok headless in plan
 mode inside its `read-only` sandbox. That is the default, for research. Plan mode refuses
 edits, but it still runs a shell command that an allow rule covers, and Grok loads the allow

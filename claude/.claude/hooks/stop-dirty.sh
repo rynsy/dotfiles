@@ -33,4 +33,9 @@ list=$(printf '%s\n' "${dirty[@]}" | head -20)
 reason="Uncommitted changes from this session:
 $list
 Commit them (run ~/.claude/hooks/gate first where the repo has make check), or say in your reply why they stay uncommitted."
+# Count the block: time, rule, lane, tool, cwd. Never a path or the reason.
+lane=${GUARD_LANE:-${CLAUDE_PROJECT_DIR:+claude}}
+{ d=${XDG_STATE_HOME:-$HOME/.local/state}/agent-guard && mkdir -p "$d" \
+  && jq -nc --arg at "$(date -u +%FT%TZ)" --arg rule stop-dirty --arg lane "${lane:-unknown}" --arg tool Stop --arg cwd "$cwd" \
+    '{at: $at, rule: $rule, lane: $lane, tool: $tool, cwd: $cwd}' >>"$d/denies.jsonl"; } 2>/dev/null || true
 jq -n --arg r "$reason" '{decision: "block", reason: $r}'
