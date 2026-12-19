@@ -133,7 +133,7 @@ hub_check() {
     case $p in *..*|*/./*) p=$(realpath -ms -- "$p" 2>/dev/null || printf '%s' "$p") ;; esac
     for hub in cdar incpas; do
       case $cwd in "$H/code/$hub"|"$H/code/$hub/"*) continue ;; esac
-      if [[ $p =~ ^"$H/code/$hub"(/|$|[^A-Za-z.]) ]] \
+      if [[ $p =~ "$H/code/$hub"(/|$|[^A-Za-z.]) ]] \
         || { [[ $word =~ code/$hub(/|$|[^A-Za-z.]) ]] && [[ $p == *[\~\$\*\?\{\[]* ]]; }; then
         deny hub "~/code/$hub is a client hub. Work on it in a session opened in that hub; from here, name the hub and nothing more."
       fi
@@ -169,14 +169,18 @@ re_s="(^|[[:space:]])(-m|--message|--body|--title)([[:space:]]+|=)'[^']+'"
 while [[ $cmd =~ $re_d ]] || [[ $cmd =~ $re_s ]]; do
   cmd=${cmd/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[1]}${BASH_REMATCH[2]} ''"}
 done
-# 2. A heredoc body, when the command reading it only stores or prints it (cat, tee,
-#    git, gh, jq) and nothing on that line can run it: no pipe after the heredoc, no
-#    shell or interpreter. `bash <<EOF`, `cat <<EOF | sh` and `kubectl apply -f - <<EOF`
-#    keep their bodies. The heredoc's own line is always kept.
-strip_heredocs() {
-  local line delim='' keep=0 head tail first
+# 2. A heredoc body, when nothing in the command can run it. All of these must hold,
+#    else every body is checked as before:
+#    - the rest of the command (bodies aside) names no shell, interpreter, kubectl or
+#      vault, has no `<(`, no `.` command, and no word run from a variable or $( );
+#    - the heredoc's reader only stores or prints it (cat, tee, git, gh, jq);
+#    - nothing is piped on from the heredoc;
+#    - no other word on the reader's line (the file it writes) shows up again
+#      anywhere in the command (`cat > x.sh <<EOF … EOF; ./x.sh` keeps its body).
+#    The heredoc's own line is always kept.
+strip_heredocs() { # strip_heredocs all|data  (all: drop every body, to see the rest)
+  local mode=$1 line delim='' keep=0 head tail first t
   local re='<<-?[[:space:]]*["'\'']?([A-Za-z_][A-Za-z0-9_]*)'
-  local runs='(^|[^A-Za-z0-9_./-])(bash|sh|zsh|dash|ksh|fish|eval|source|exec|python[0-9.]*|perl|ruby|node|ssh|xargs|sudo|kubectl|vault)([^A-Za-z0-9_-]|$)'
   while IFS= read -r line || [ -n "$line" ]; do
     if [ -n "$delim" ]; then
       [ "${line#"${line%%[!$'\t']*}"}" = "$delim" ] && { delim=''; continue; }
@@ -186,15 +190,27 @@ strip_heredocs() {
     printf '%s\n' "$line"
     if [[ ${line//<<</ } =~ $re ]]; then
       delim=${BASH_REMATCH[1]}; keep=1
+      [ "$mode" = all ] && { keep=0; continue; }
       head=${line%%<<*}; tail=${line#*<<}
-      head=${head##*[;&|(]}; read -r first _ <<<"$head"
+      head=${head##*[;&|(]}; read -r first head <<<"$head"; read -r _ tail <<<"$tail"
       case $first in cat|tee|git|gh|jq)
-        [[ $tail == *'|'* ]] || [[ $line =~ $runs ]] || keep=0 ;;
+        [[ $tail == *'|'* ]] || keep=0
+        for t in $head $tail; do
+          t=${t//[\"\'>]/}; t=${t##*/}
+          case $t in ''|-*) continue ;; esac
+          [ "$(grep -cxF -- "$t" <<<"$rest_words")" -ge 2 ] && keep=1
+        done ;;
       esac
     fi
   done
 }
-cmd=$(strip_heredocs <<<"$cmd")
+rest=$(strip_heredocs all <<<"$cmd")
+runs='(^|[^A-Za-z0-9_./-])(bash|sh|zsh|dash|ksh|fish|eval|source|exec|env|command|nohup|time|timeout|python[0-9.]*|perl|ruby|node|ssh|xargs|sudo|kubectl|vault)([^A-Za-z0-9_-]|$)'
+runs+='|<\(|(^|[;&|(])[[:space:]]*(\.[[:space:]]|"?[$`])'
+if ! grep -qE "$runs" <<<"$rest"; then
+  rest_words=$(tr ' \t;&|()<>="'\''' '\n' <<<"$rest" | sed 's#.*/##')
+  set -f; cmd=$(strip_heredocs data <<<"$cmd"); set +f
+fi
 
 # Split on ; & | and newlines so each simple command is checked alone.
 ecwd=$cwd  # cwd after any `cd DIR` earlier in the same command
