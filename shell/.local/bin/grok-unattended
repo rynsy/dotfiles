@@ -5,8 +5,10 @@
 #   grok-unattended "<prompt>" [grok args]              read-only (research): plan mode
 #   GROK_WRITE=1 grok-unattended "<prompt>" [grok args]  implementation: auto mode
 #
-# Read-only is the default. In a headless plan-mode run Grok refuses every edit but its plan
-# file, and any command that would need approval, since nobody is there to approve it.
+# Read-only is the default: plan mode plus Grok's read-only sandbox. Plan mode alone refuses
+# edits, but a shell command still runs when an allow rule covers it, and Grok loads the
+# allow rules in ~/.claude/settings*.json. The sandbox (kernel-enforced) lets those commands
+# write only under ~/.grok and temp dirs, and blocks their network.
 # Write mode starts only when Grok will run guard.sh (merge, kubectl, emit, client-hub and
 # ~/code rules): Grok loads it from ~/.claude/settings.json, and guard.sh must know Grok's
 # tool names. Always-approve is refused in both modes: it answers every prompt with yes.
@@ -16,14 +18,14 @@ die() { echo "grok-unattended: $1" >&2; exit 2; }
 
 for a in "$@"; do
   case $a in
-    --always-approve|--permission-mode|--permission-mode=*|--allow|--allow=*|--allowedTools*|--allowed-tools*|--trust)
+    --always-approve|--permission-mode|--permission-mode=*|--sandbox|--sandbox=*|--allow|--allow=*|--allowedTools*|--allowed-tools*|--trust)
       die "'$a' is not accepted here; the wrapper sets the mode." ;;
   esac
 done
 
-mode=plan
+mode=(--permission-mode plan --sandbox read-only)
 if [ -n "${GROK_WRITE:-}" ]; then
-  mode=auto
+  mode=(--permission-mode auto)
   grep -q run_terminal_command "$guard" 2>/dev/null \
     || die "write mode refused: $guard does not map Grok's tool names, so its rules would not apply."
   grok inspect --json 2>/dev/null \
@@ -31,4 +33,4 @@ if [ -n "${GROK_WRITE:-}" ]; then
     || die "write mode refused: Grok is not loading guard.sh as a PreToolUse hook in $PWD (see: grok inspect)."
 fi
 
-exec grok --permission-mode "$mode" --no-memory -p "$@"
+exec grok "${mode[@]}" --no-memory -p "$@"

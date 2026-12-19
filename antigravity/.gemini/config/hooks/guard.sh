@@ -2,7 +2,7 @@
 # PreToolUse(.*): Antigravity adapter for ~/.claude/hooks/guard.sh, same shape as gate-commit.sh.
 # run_command becomes Claude's Bash payload. For every other tool, each path-like argument is
 # checked on its own: as a Write when the tool name says it changes files, else as a Read.
-# Returns strict protojson allow/deny. Unlike gate-commit.sh it denies when guard.sh is
+# Returns strict protojson: a deny with the reason, or {} (no opinion). Unlike gate-commit.sh it denies when guard.sh is
 # missing: a guard that isn't there must not read as "allowed".
 # ponytail: file tools are matched by argument name (path/file/dir/uri/target), not a fixed
 # tool list, so a renamed tool stays covered. Tighten to exact names if this over-blocks.
@@ -37,4 +37,6 @@ while IFS= read -r p; do
   fi
 done <<<"$payloads"
 
-printf '{"decision":"allow"}\n'
+# No opinion on the pass path: an explicit "allow" could answer Antigravity's own
+# permission check as well, and this hook is only here to say no.
+printf '{}\n'
