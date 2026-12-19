@@ -65,4 +65,22 @@ ok "existing gate still denies an unchecked tree" '[ "$(gate "git -C $tmp/other 
 # --- guard.sh (its own cases live in guard-selftest) ---
 ok "guard-selftest passes" '"$here/guard-selftest" >/dev/null'
 
+# --- grok-unattended (grok is a stub that prints its arguments) ---
+gu=$(readlink -f "$here/../../../shell/.local/bin/grok-unattended")
+gbin=$tmp/grok-bin; mkdir -p "$gbin" "$tmp/noguard"
+cat >"$gbin/grok" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1" = inspect ]; then cat "$GROK_INSPECT"; else echo "$*"; fi
+STUB
+chmod +x "$gbin/grok"
+echo '{"hooks":[{"event":"pre_tool_use","target":"$HOME/.claude/hooks/guard.sh","compatibilityStatus":"enabled"}]}' >"$tmp/inspect-on.json"
+echo '{"hooks":[]}' >"$tmp/inspect-off.json"
+grokw() { PATH="$gbin:$PATH" GROK_INSPECT=${INSPECT:-$tmp/inspect-on.json} CLAUDE_HOOKS_DIR=${HOOKS:-$here} "$gu" "$@" 2>&1; }
+ok "grok-unattended: plan mode by default" '[ "$(grokw "q")" = "--permission-mode plan --no-memory -p q" ]'
+ok "grok-unattended: GROK_WRITE=1 runs auto mode when guard.sh is loaded" '[ "$(GROK_WRITE=1 grokw "q")" = "--permission-mode auto --no-memory -p q" ]'
+ok "grok-unattended: write mode refused when Grok does not load guard.sh" '! INSPECT=$tmp/inspect-off.json GROK_WRITE=1 grokw "q" >/dev/null'
+ok "grok-unattended: write mode refused when guard.sh lacks the Grok tool names" '! HOOKS=$tmp/noguard GROK_WRITE=1 grokw "q" >/dev/null'
+ok "grok-unattended: --always-approve refused" '! grokw "q" --always-approve >/dev/null'
+ok "grok-unattended: --permission-mode refused" '! GROK_WRITE=1 grokw "q" --permission-mode=bypassPermissions >/dev/null'
+
 [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
