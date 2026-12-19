@@ -52,6 +52,48 @@ ok "gate-commit: unchecked make check repo denied" \
 ok "gate-commit: non-git command returns explicit allow JSON" \
   '[ "$(gate_agy "ls -la" | jq -r .decision)" = allow ]'
 
+# --- 2b. guard.sh (adapter for claude/.claude/hooks/guard.sh; its rules are tested in guard-selftest) ---
+ghome=$tmp/guard-home
+mkdir -p "$ghome/journal" "$ghome/code/cdar" "$ghome/code/dev-stack" "$ghome/worktrees/dev-stack/fix" "$ghome/Documents/journal-private"
+mkdir -p "$tmp/gbin"; printf '#!/bin/sh\n' >"$tmp/gbin/gh"; chmod +x "$tmp/gbin/gh"  # gh stub: no network
+guard_agy() { # guard_agy <tool name> <args json> [cwd] -> decision
+  jq -nc --arg n "$1" --argjson a "$2" --arg cwd "${3:-$ghome/journal}" \
+    '{hookEventName: "PreToolUse", conversationId: "c1", rootConversationId: "c1", cwd: $cwd, toolCall: {id: "t1", name: $n, args: $a}}' \
+    | HOME=$ghome GUARD_HOUR=12 PATH="$tmp/gbin:$PATH" "$here/guard.sh" | jq -r .decision
+}
+ok "guard: merge on the journal repo denied" \
+  '[ "$(guard_agy run_command "{\"CommandLine\":\"gh pr merge 999999 -R rynsy/journal --merge --match-head-commit 0000000\"}")" = deny ]'
+ok "guard: merge without a pinned head denied" \
+  '[ "$(guard_agy run_command "{\"CommandLine\":\"gh pr merge 5 -R rynsy/lifelog --squash\"}")" = deny ]'
+ok "guard: kubectl delete denied" \
+  '[ "$(guard_agy run_command "{\"CommandLine\":\"kubectl --context unit1 delete pod foo\"}")" = deny ]'
+ok "guard: issue on another owner's repo denied (emit)" \
+  '[ "$(guard_agy run_command "{\"CommandLine\":\"gh issue create -R ggml-org/llama.cpp --title t --body b\"}")" = deny ]'
+ok "guard: command reading a client hub denied" \
+  '[ "$(guard_agy run_command "{\"CommandLine\":\"test -e ~/code/cdar/__nope__\"}")" = deny ]'
+ok "guard: run_command Cwd arg is honoured (relative write in ~/code/<repo>)" \
+  '[ "$(guard_agy run_command "{\"CommandLine\":\"echo x > notes.txt\",\"Cwd\":\"$ghome/code/dev-stack\"}")" = deny ]'
+ok "guard: view_file under a client hub denied" \
+  '[ "$(guard_agy view_file "{\"AbsolutePath\":\"$ghome/code/cdar/README.md\"}")" = deny ]'
+ok "guard: read_file in the private diary denied" \
+  '[ "$(guard_agy read_file "{\"Path\":\"$ghome/Documents/journal-private/2026/12-03.md\"}")" = deny ]'
+ok "guard: list_dir with a file:// uri under a client hub denied" \
+  '[ "$(guard_agy list_dir "{\"DirectoryUri\":\"file://$ghome/code/cdar\"}")" = deny ]'
+ok "guard: write tool under ~/code/<repo> denied" \
+  '[ "$(guard_agy write_to_file "{\"TargetFile\":\"$ghome/code/dev-stack/README.md\",\"CodeContent\":\"x\"}")" = deny ]'
+ok "guard: write tool in a worktree allowed" \
+  '[ "$(guard_agy write_to_file "{\"TargetFile\":\"$ghome/worktrees/dev-stack/fix/README.md\",\"CodeContent\":\"see ~/code/cdar\"}")" = allow ]'
+ok "guard: read tool under ~/code/<repo> allowed" \
+  '[ "$(guard_agy view_file "{\"AbsolutePath\":\"$ghome/code/dev-stack/README.md\"}")" = allow ]'
+ok "guard: plain command allowed with explicit allow JSON" \
+  '[ "$(guard_agy run_command "{\"CommandLine\":\"kubectl --context unit1 get pods -A\"}")" = allow ]'
+ok "guard: tool with no path argument allowed" \
+  '[ "$(guard_agy ask_question "{\"Question\":\"ok?\"}")" = allow ]'
+ok "guard: missing guard.sh denies instead of allowing" \
+  '[ "$(jq -nc "{toolCall:{name:\"run_command\",args:{CommandLine:\"ls\"}}}" | CLAUDE_HOOKS_DIR=$tmp/nowhere "$here/guard.sh" | jq -r .decision)" = deny ]'
+ok "guard: unreadable payload denies" \
+  '[ "$(echo "not json" | "$here/guard.sh" | jq -r .decision)" = deny ]'
+
 # --- 3. stop-dirty.sh ---
 mkdir -p "$home/worktrees/app/feat"
 git -C "$home/worktrees/app/feat" init -q

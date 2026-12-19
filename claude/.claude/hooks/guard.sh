@@ -17,11 +17,21 @@
 #   vault     no `vault kv put` (wipes sibling fields); no root token       [R56 R58]
 #   emit      no issue/PR/comment/review writes to repos not owned by rynsy [R91]
 #             (gh CLI and GitHub MCP)
+# Other lanes: Antigravity calls this through antigravity/.gemini/config/hooks/guard.sh;
+# the Grok CLI loads it from ~/.claude/settings.json (tool names mapped below).
 # Test: guard-selftest.
 set -uo pipefail
 input=$(cat)
 tool=$(jq -r '.tool_name // ""' <<<"$input")
 cwd=$(jq -r '.cwd // ""' <<<"$input")
+# The Grok CLI runs this hook through its Claude-settings compatibility, under its own tool names.
+case $tool in
+  run_terminal_command|Shell) tool=Bash ;;
+  read_file) tool=Read ;;
+  search_replace|StrReplace) tool=Edit ;;
+  list_dir) tool=Glob ;;
+  grep) tool=Grep ;;
+esac
 H=${HOME%/}
 
 deny() {
@@ -94,7 +104,8 @@ esac
 # Text to check for paths: the file/path/pattern fields, or the whole Bash command.
 case $tool in
   Bash) text=$(ti command) ;;
-  *) text=$(jq -r '[.tool_input.file_path, .tool_input.path, .tool_input.pattern, .tool_input.notebook_path] | map(select(. != null)) | join(" ")' <<<"$input") ;;
+  # Any path-like field, so Grok's argument names are covered as well as Claude's.
+  *) text=$(jq -r '[.tool_input | to_entries[]? | select((.key | test("path|file|dir|pattern|target"; "i")) and (.value | type == "string")) | .value] | join(" ")' <<<"$input") ;;
 esac
 # Resolve relative Read/Edit/Write/Grep/Glob paths against cwd; ~ against $HOME.
 abs=${text//\~/$H}

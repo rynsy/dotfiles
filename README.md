@@ -54,7 +54,7 @@ Installs packages via winget and creates config symlinks manually (no Stow on Wi
 | `shell` | `~/.config/shell/` | Shared config: aliases, env, path, secrets (used by zsh and bash) |
 | `powershell` | `~/.config/powershell/` | Cross-platform PowerShell profile with equivalent aliases |
 | `claude` | `~/.claude/`, `~/.config/systemd/user/study-flush.*` | Claude Code settings, hooks, study-time tracking |
-| `antigravity` | `~/.gemini/config/hooks.json`, `~/.gemini/config/hooks/` | Antigravity lifecycle hooks (tmux status/title, session-start, commit gate, stop-dirty, study heartbeats) |
+| `antigravity` | `~/.gemini/config/hooks.json`, `~/.gemini/config/hooks/` | Antigravity lifecycle hooks (tmux status/title, session-start, guard, commit gate, stop-dirty, study heartbeats) |
 | `tmux` | `~/.config/tmux/` | tmux.conf, sessionizer script, catppuccin theme |
 | `git` | `~/.gitconfig` | User, aliases, credential helpers |
 | `ssh` | `~/.ssh/config` | Dev host config |
@@ -84,6 +84,50 @@ stow -R <package>              # restow (remove + create)
 ```
 
 `--no-folding` is required -- it creates per-file symlinks so omarchy's `theme.lua` and `omarchy-theme-hotreload.lua` coexist alongside stow-managed nvim files.
+
+## Agent guard on every lane
+
+`claude/.claude/hooks/guard.sh` holds the rules an agent may not break: merge authority,
+no `kubectl` writes, nothing sent to other people's repos, no client-hub or diary paths, no
+edits in `~/code/<repo>`. Its header lists them and `guard-selftest` tests them. There is one
+copy of the rules, and each CLI reaches it its own way:
+
+| Lane | How guard.sh runs | Unattended runs |
+|---|---|---|
+| Claude Code | `PreToolUse` hook in `claude/.claude/settings.json` | `claude -p --permission-mode auto`, never `--dangerously-skip-permissions` |
+| Antigravity (`agy`) | `antigravity/.gemini/config/hooks/guard.sh`, a `PreToolUse` adapter on every tool (`hooks.json`, hook `guard`) | `agy -p --mode plan` for review; never `--dangerously-skip-permissions` |
+| Grok CLI | Grok reads the Claude hook from `~/.claude/settings.json` itself; guard.sh maps Grok's tool names | `grok-unattended` only (below) |
+
+Limits to know:
+
+- Antigravity and Grok run a user hook **fail-open**: if the hook crashes or times out, the
+  tool call goes ahead.
+- The Antigravity adapter finds file arguments by name (`path`, `file`, `dir`, `uri`, `target`).
+  A tool that names a path some other way is not checked.
+- The GitHub MCP rules (merge, push, emit) apply to Claude Code's GitHub plugin only. Neither
+  other CLI has a GitHub MCP server configured; add the rules before adding one.
+
+**Grok, unattended.** `shell/.local/bin/grok-unattended "<prompt>"` runs Grok headless in plan
+mode: it can read and search, and it refuses edits and anything that needs approval. That is
+the default for research. `GROK_WRITE=1 grok-unattended "<prompt>"` runs it in auto mode for
+implementation work, and starts only if `grok inspect` shows guard.sh loaded as a `PreToolUse`
+hook and the installed guard.sh knows Grok's tool names. `--always-approve` and
+`--permission-mode` are refused, so a caller can't widen the mode. Scripts, timers and
+launchers call the wrapper, never `grok -p`.
+
+**Antigravity `gh` permission.** `~/.gemini/antigravity-cli/settings.json` is not in this repo
+(the CLI rewrites it). Its `permissions.allow` should hold read-only `gh` prefixes instead of
+`command(gh)`, so a merge or a comment asks first even if the hook fails:
+
+```bash
+f=~/.gemini/antigravity-cli/settings.json && cp "$f" "$f.bak" && \
+jq '.permissions.allow = ((.permissions.allow - ["command(gh)"]) + ["command(gh pr view)","command(gh pr list)","command(gh pr diff)","command(gh pr checks)","command(gh issue view)","command(gh issue list)","command(gh run view)","command(gh run list)","command(gh repo view)","command(gh project item-list)"] | unique)' "$f.bak" > "$f" && \
+jq .permissions.allow "$f"
+```
+
+Self-tests: `claude/.claude/hooks/guard-selftest` (rules, including Grok's tool names),
+`claude/.claude/hooks/hooks-selftest` (wrapper), `antigravity/.gemini/config/hooks/hooks-selftest`
+(adapter).
 
 ## Agent session archive
 
