@@ -133,10 +133,14 @@ bad_code_path() {
 
 cmd=$text
 # Split on ; & | and newlines so each simple command is checked alone.
+ecwd=$cwd  # cwd after any `cd DIR` earlier in the same command
 while IFS= read -r seg; do
   seg=$(sed -E 's/^[[:space:]]*//; s/^(sudo|env|command|exec|time|timeout [0-9smh]+)[[:space:]]+//' <<<"$seg")
   read -ra w <<<"$seg"
   [ ${#w[@]} -gt 0 ] || continue
+  if [ "${w[0]}" = cd ] && [ -n "${w[1]:-}" ]; then
+    d=${w[1]//[\"\']/}; d=${d/#\~/$H}; [ "${d:0:1}" = / ] || d="$ecwd/$d"; ecwd=$d
+  fi
 
   # code: redirect targets and file-writing commands. git is left alone (worktree add/remove, pull).
   while IFS= read -r t; do
@@ -155,7 +159,7 @@ while IFS= read -r seg; do
   case ${w[0]} in
     git)
       # Find the subcommand and any -C dir.
-      gdir=$cwd; j=1
+      gdir=$ecwd; j=1
       while [ $j -lt ${#w[@]} ]; do
         case ${w[j]} in
           -C) gdir=${w[j+1]:-}; gdir=${gdir//\~/$H}; [ "${gdir:0:1}" = / ] || gdir="$cwd/$gdir"; j=$((j + 2)) ;;
@@ -179,10 +183,10 @@ while IFS= read -r seg; do
       ;;
     gh)
       sub="${w[1]:-} ${w[2]:-}"
-      # owner/repo the command targets: -R/--repo, a github.com URL, else cwd's origin.
+      # owner/repo the command targets: -R/--repo, a github.com URL, else the origin of cwd (after any `cd`).
       slug=$(grep -oE -- '(-R|--repo)[ =]+[^ ]+' <<<"$seg" | sed -E 's/^(-R|--repo)[ =]+//' | head -1)
       [ -n "$slug" ] || slug=$(grep -oE 'github\.com[/:][^/ ]+/[^/ ]+' <<<"$seg" | sed -E 's#github\.com[/:]##' | head -1)
-      [ -n "$slug" ] || slug=$(git -C "$cwd" remote get-url origin 2>/dev/null | sed -nE 's#.*github\.com[/:]([^/]+/[^/]+)$#\1#p')
+      [ -n "$slug" ] || slug=$(git -C "$ecwd" remote get-url origin 2>/dev/null | sed -nE 's#.*github\.com[/:]([^/]+/[^/]+)$#\1#p')
       slug=${slug%.git}; owner=${slug%%/*}; repo=${slug#*/}
       if [ "$sub" = "pr merge" ]; then
         pr=$(grep -oE '(^| )([0-9]+|https://github.com/[^ ]+/pull/[0-9]+)( |$)' <<<" ${w[*]:3} " | grep -oE '[0-9]+ *$' | head -1 | tr -d ' ')
