@@ -107,12 +107,29 @@ if grep -qE "Documents/journal-private(/|$|[^A-Za-z0-9_-])" <<<"$abs"; then
 fi
 
 # hub: client hubs are reachable only from a session opened inside them.
-for hub in cdar incpas; do
-  case $cwd in "$H/code/$hub"|"$H/code/$hub/"*) continue ;; esac
-  if grep -qE "(code/$hub)(/|$|[^A-Za-z.])" <<<"$abs"; then
-    deny hub "~/code/$hub is a client hub. Work on it in a session opened in that hub; from here, name the hub and nothing more."
-  fi
-done
+# hub_check <text> <base dir>: deny when a word of the text, resolved against the base
+# dir, is a path into a client hub. A word that only contains "code/<hub>" somewhere
+# else (a URL, a worktree subfolder) is not the hub. A word that can't be resolved
+# (~user, $VAR, a glob) and names code/<hub> is still denied.
+hub_check() {
+  local base=$2 word p hub
+  local -a words
+  IFS=$' \t\n;&|<>()=,"'\''`' read -rd '' -a words <<<"$1" || true
+  for word in "${words[@]}"; do
+    p=${word//\$\{HOME\}/$H}; p=${p//\$HOME/$H}
+    case $p in "~") p=$H ;; "~/"*) p=$H/${p#\~/} ;; esac
+    [ "${p:0:1}" = / ] || p="$base/$p"
+    case $p in *..*|*/./*) p=$(realpath -ms -- "$p" 2>/dev/null || printf '%s' "$p") ;; esac
+    for hub in cdar incpas; do
+      case $cwd in "$H/code/$hub"|"$H/code/$hub/"*) continue ;; esac
+      if [[ $p =~ ^"$H/code/$hub"(/|$|[^A-Za-z.]) ]] \
+        || { [[ $word =~ code/$hub(/|$|[^A-Za-z.]) ]] && [[ $p == *[\~\$\*\?\{\[]* ]]; }; then
+        deny hub "~/code/$hub is a client hub. Work on it in a session opened in that hub; from here, name the hub and nothing more."
+      fi
+    done
+  done
+}
+[ "$tool" = Bash ] || hub_check "$text" "$cwd"  # Bash: per command below, after any `cd`
 
 # code: no edits in ~/code/<repo>; in-flight work belongs in ~/worktrees.
 if [ "$tool" = Edit ] || [ "$tool" = Write ] || [ "$tool" = NotebookEdit ]; then
@@ -126,12 +143,48 @@ bad_code_path() {
   local p=$1
   p=${p//[\"\']/}; p=${p//\~/$H}
   [ -n "$p" ] || return 1
-  [ "${p:0:1}" = / ] || p="$cwd/$p"
+  [ "${p:0:1}" = / ] || p="$ecwd/$p"
   case $p in "$H/code/"*/*) code_ok "$p" && return 1; return 0 ;; esac
   return 1
 }
 
+# Text that is data, not commands, is dropped before the per-command rules below
+# (the private rule above still reads all of it).
+# 1. The value of a message flag (-m, --message, --body, --title), unless it can run
+#    something: a double-quoted value holding $ or a backtick is kept.
 cmd=$text
+re_d='(^|[[:space:]])(-m|--message|--body|--title)([[:space:]]+|=)"[^"$`\\]+"'
+re_s="(^|[[:space:]])(-m|--message|--body|--title)([[:space:]]+|=)'[^']+'"
+while [[ $cmd =~ $re_d ]] || [[ $cmd =~ $re_s ]]; do
+  cmd=${cmd/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[1]}${BASH_REMATCH[2]} ''"}
+done
+# 2. A heredoc body, when the command reading it only stores or prints it (cat, tee,
+#    git, gh, jq) and nothing on that line can run it: no pipe after the heredoc, no
+#    shell or interpreter. `bash <<EOF`, `cat <<EOF | sh` and `kubectl apply -f - <<EOF`
+#    keep their bodies. The heredoc's own line is always kept.
+strip_heredocs() {
+  local line delim='' keep=0 head tail first
+  local re='<<-?[[:space:]]*["'\'']?([A-Za-z_][A-Za-z0-9_]*)'
+  local runs='(^|[^A-Za-z0-9_./-])(bash|sh|zsh|dash|ksh|fish|eval|source|exec|python[0-9.]*|perl|ruby|node|ssh|xargs|sudo|kubectl|vault)([^A-Za-z0-9_-]|$)'
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [ -n "$delim" ]; then
+      [ "${line#"${line%%[!$'\t']*}"}" = "$delim" ] && { delim=''; continue; }
+      [ $keep = 1 ] && printf '%s\n' "$line"
+      continue
+    fi
+    printf '%s\n' "$line"
+    if [[ ${line//<<</ } =~ $re ]]; then
+      delim=${BASH_REMATCH[1]}; keep=1
+      head=${line%%<<*}; tail=${line#*<<}
+      head=${head##*[;&|(]}; read -r first _ <<<"$head"
+      case $first in cat|tee|git|gh|jq)
+        [[ $tail == *'|'* ]] || [[ $line =~ $runs ]] || keep=0 ;;
+      esac
+    fi
+  done
+}
+cmd=$(strip_heredocs <<<"$cmd")
+
 # Split on ; & | and newlines so each simple command is checked alone.
 ecwd=$cwd  # cwd after any `cd DIR` earlier in the same command
 while IFS= read -r seg; do
@@ -141,6 +194,7 @@ while IFS= read -r seg; do
   if [ "${w[0]}" = cd ] && [ -n "${w[1]:-}" ]; then
     d=${w[1]//[\"\']/}; d=${d/#\~/$H}; [ "${d:0:1}" = / ] || d="$ecwd/$d"; ecwd=$d
   fi
+  hub_check "$seg" "$ecwd"
 
   # code: redirect targets and file-writing commands. git is left alone (worktree add/remove, pull).
   while IFS= read -r t; do
@@ -162,7 +216,7 @@ while IFS= read -r seg; do
       gdir=$ecwd; j=1
       while [ $j -lt ${#w[@]} ]; do
         case ${w[j]} in
-          -C) gdir=${w[j+1]:-}; gdir=${gdir//\~/$H}; [ "${gdir:0:1}" = / ] || gdir="$cwd/$gdir"; j=$((j + 2)) ;;
+          -C) gdir=${w[j+1]:-}; gdir=${gdir//[\"\']/}; gdir=${gdir//\~/$H}; [ "${gdir:0:1}" = / ] || gdir="$ecwd/$gdir"; j=$((j + 2)) ;;
           -c) j=$((j + 2)) ;;
           -*) j=$((j + 1)) ;;
           *) break ;;
