@@ -17,11 +17,21 @@
 #   vault     no `vault kv put` (wipes sibling fields); no root token       [R56 R58]
 #   emit      no issue/PR/comment/review writes to repos not owned by rynsy [R91]
 #             (gh CLI and GitHub MCP)
+# Other lanes: Antigravity calls this through antigravity/.gemini/config/hooks/guard.sh;
+# the Grok CLI loads it from ~/.claude/settings.json (tool names mapped below).
 # Test: guard-selftest.
 set -uo pipefail
 input=$(cat)
 tool=$(jq -r '.tool_name // ""' <<<"$input")
 cwd=$(jq -r '.cwd // ""' <<<"$input")
+# The Grok CLI runs this hook through its Claude-settings compatibility, under its own tool names.
+case $tool in
+  run_terminal_command|Shell) tool=Bash ;;
+  read_file) tool=Read ;;
+  search_replace|StrReplace) tool=Edit ;;
+  list_dir) tool=Glob ;;
+  grep) tool=Grep ;;
+esac
 H=${HOME%/}
 
 deny() {
@@ -95,7 +105,8 @@ esac
 # Text to check for paths: the file/path/pattern fields, or the whole Bash command.
 case $tool in
   Bash) text=$(ti command) ;;
-  *) text=$(jq -r '[.tool_input.file_path, .tool_input.path, .tool_input.pattern, .tool_input.notebook_path] | map(select(. != null)) | join(" ")' <<<"$input") ;;
+  # Any path-like field, so Grok's argument names are covered as well as Claude's.
+  *) text=$(jq -r '[.tool_input | to_entries[]? | select((.key | test("path|file|dir|pattern|target"; "i")) and (.value | type == "string")) | .value] | join(" ")' <<<"$input") ;;
 esac
 # Resolve relative Read/Edit/Write/Grep/Glob paths against cwd; ~ against $HOME.
 abs=${text//\~/$H}
@@ -108,12 +119,29 @@ if grep -qE "Documents/journal-private(/|$|[^A-Za-z0-9_-])" <<<"$abs"; then
 fi
 
 # hub: client hubs are reachable only from a session opened inside them.
-for hub in cdar incpas; do
-  case $cwd in "$H/code/$hub"|"$H/code/$hub/"*) continue ;; esac
-  if grep -qE "(code/$hub)(/|$|[^A-Za-z.])" <<<"$abs"; then
-    deny hub "~/code/$hub is a client hub. Work on it in a session opened in that hub; from here, name the hub and nothing more."
-  fi
-done
+# hub_check <text> <base dir>: deny when a word of the text, resolved against the base
+# dir, is a path into a client hub. A word that only contains "code/<hub>" somewhere
+# else (a URL, a worktree subfolder) is not the hub. A word that can't be resolved
+# (~user, $VAR, a glob) and names code/<hub> is still denied.
+hub_check() {
+  local base=$2 word p hub
+  local -a words
+  IFS=$' \t\n;&|<>()=,"'\''`' read -rd '' -a words <<<"$1" || true
+  for word in "${words[@]}"; do
+    p=${word//\$\{HOME\}/$H}; p=${p//\$HOME/$H}
+    case $p in "~") p=$H ;; "~/"*) p=$H/${p#\~/} ;; esac
+    [ "${p:0:1}" = / ] || p="$base/$p"
+    case $p in *..*|*/./*) p=$(realpath -ms -- "$p" 2>/dev/null || printf '%s' "$p") ;; esac
+    for hub in cdar incpas; do
+      case $cwd in "$H/code/$hub"|"$H/code/$hub/"*) continue ;; esac
+      if [[ $p =~ "$H/code/$hub"(/|$|[^A-Za-z.]) ]] \
+        || { [[ $word =~ code/$hub(/|$|[^A-Za-z.]) ]] && [[ $p == *[\~\$\*\?\{\[]* ]]; }; then
+        deny hub "~/code/$hub is a client hub. Work on it in a session opened in that hub; from here, name the hub and nothing more."
+      fi
+    done
+  done
+}
+[ "$tool" = Bash ] || hub_check "$text" "$cwd"  # Bash: per command below, after any `cd`
 
 # code: no edits in ~/code/<repo>; in-flight work belongs in ~/worktrees.
 if [ "$tool" = Edit ] || [ "$tool" = Write ] || [ "$tool" = NotebookEdit ]; then
@@ -127,12 +155,64 @@ bad_code_path() {
   local p=$1
   p=${p//[\"\']/}; p=${p//\~/$H}
   [ -n "$p" ] || return 1
-  [ "${p:0:1}" = / ] || p="$cwd/$p"
+  [ "${p:0:1}" = / ] || p="$ecwd/$p"
   case $p in "$H/code/"*/*) code_ok "$p" && return 1; return 0 ;; esac
   return 1
 }
 
+# Text that is data, not commands, is dropped before the per-command rules below
+# (the private rule above still reads all of it).
+# 1. The value of a message flag (-m, --message, --body, --title), unless it can run
+#    something: a double-quoted value holding $ or a backtick is kept.
 cmd=$text
+re_d='(^|[[:space:]])(-m|--message|--body|--title)([[:space:]]+|=)"[^"$`\\]+"'
+re_s="(^|[[:space:]])(-m|--message|--body|--title)([[:space:]]+|=)'[^']+'"
+while [[ $cmd =~ $re_d ]] || [[ $cmd =~ $re_s ]]; do
+  cmd=${cmd/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[1]}${BASH_REMATCH[2]} ''"}
+done
+# 2. A heredoc body, when nothing in the command can run it. All of these must hold,
+#    else every body is checked as before:
+#    - the rest of the command (bodies aside) names no shell, interpreter, kubectl or
+#      vault, has no `<(`, no `.` command, and no word run from a variable or $( );
+#    - the heredoc's reader only stores or prints it (cat, tee, git, gh, jq);
+#    - nothing is piped on from the heredoc;
+#    - no other word on the reader's line (the file it writes) shows up again
+#      anywhere in the command (`cat > x.sh <<EOF … EOF; ./x.sh` keeps its body).
+#    The heredoc's own line is always kept.
+strip_heredocs() { # strip_heredocs all|data  (all: drop every body, to see the rest)
+  local mode=$1 line delim='' keep=0 head tail first t
+  local re='<<-?[[:space:]]*["'\'']?([A-Za-z_][A-Za-z0-9_]*)'
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [ -n "$delim" ]; then
+      [ "${line#"${line%%[!$'\t']*}"}" = "$delim" ] && { delim=''; continue; }
+      [ $keep = 1 ] && printf '%s\n' "$line"
+      continue
+    fi
+    printf '%s\n' "$line"
+    if [[ ${line//<<</ } =~ $re ]]; then
+      delim=${BASH_REMATCH[1]}; keep=1
+      [ "$mode" = all ] && { keep=0; continue; }
+      head=${line%%<<*}; tail=${line#*<<}
+      head=${head##*[;&|(]}; read -r first head <<<"$head"; read -r _ tail <<<"$tail"
+      case $first in cat|tee|git|gh|jq)
+        [[ $tail == *'|'* ]] || keep=0
+        for t in $head $tail; do
+          t=${t//[\"\'>]/}; t=${t##*/}
+          case $t in ''|-*) continue ;; esac
+          [ "$(grep -cxF -- "$t" <<<"$rest_words")" -ge 2 ] && keep=1
+        done ;;
+      esac
+    fi
+  done
+}
+rest=$(strip_heredocs all <<<"$cmd")
+runs='(^|[^A-Za-z0-9_./-])(bash|sh|zsh|dash|ksh|fish|eval|source|exec|env|command|nohup|time|timeout|python[0-9.]*|perl|ruby|node|ssh|xargs|sudo|kubectl|vault)([^A-Za-z0-9_-]|$)'
+runs+='|<\(|(^|[;&|(])[[:space:]]*(\.[[:space:]]|"?[$`])'
+if ! grep -qE "$runs" <<<"$rest"; then
+  rest_words=$(tr ' \t;&|()<>="'\''' '\n' <<<"$rest" | sed 's#.*/##')
+  set -f; cmd=$(strip_heredocs data <<<"$cmd"); set +f
+fi
+
 # Split on ; & | and newlines so each simple command is checked alone.
 ecwd=$cwd  # cwd after any `cd DIR` earlier in the same command
 while IFS= read -r seg; do
@@ -142,6 +222,7 @@ while IFS= read -r seg; do
   if [ "${w[0]}" = cd ] && [ -n "${w[1]:-}" ]; then
     d=${w[1]//[\"\']/}; d=${d/#\~/$H}; [ "${d:0:1}" = / ] || d="$ecwd/$d"; ecwd=$d
   fi
+  hub_check "$seg" "$ecwd"
 
   # code: redirect targets and file-writing commands. git is left alone (worktree add/remove, pull).
   while IFS= read -r t; do
@@ -163,7 +244,7 @@ while IFS= read -r seg; do
       gdir=$ecwd; j=1
       while [ $j -lt ${#w[@]} ]; do
         case ${w[j]} in
-          -C) gdir=${w[j+1]:-}; gdir=${gdir//\~/$H}; [ "${gdir:0:1}" = / ] || gdir="$cwd/$gdir"; j=$((j + 2)) ;;
+          -C) gdir=${w[j+1]:-}; gdir=${gdir//[\"\']/}; gdir=${gdir//\~/$H}; [ "${gdir:0:1}" = / ] || gdir="$ecwd/$gdir"; j=$((j + 2)) ;;
           -c) j=$((j + 2)) ;;
           -*) j=$((j + 1)) ;;
           *) break ;;
