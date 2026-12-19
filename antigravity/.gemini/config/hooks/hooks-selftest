@@ -59,7 +59,7 @@ mkdir -p "$tmp/gbin"; printf '#!/bin/sh\n' >"$tmp/gbin/gh"; chmod +x "$tmp/gbin/
 guard_agy() { # guard_agy <tool name> <args json> [cwd] -> decision
   jq -nc --arg n "$1" --argjson a "$2" --arg cwd "${3:-$ghome/journal}" \
     '{hookEventName: "PreToolUse", conversationId: "c1", rootConversationId: "c1", cwd: $cwd, toolCall: {id: "t1", name: $n, args: $a}}' \
-    | HOME=$ghome GUARD_HOUR=12 PATH="$tmp/gbin:$PATH" "$here/guard.sh" | jq -r .decision
+    | HOME=$ghome GUARD_HOUR=12 PATH="$tmp/gbin:$PATH" "$here/guard.sh" | jq -r '.decision // "pass"'
 }
 ok "guard: merge on the journal repo denied" \
   '[ "$(guard_agy run_command "{\"CommandLine\":\"gh pr merge 999999 -R rynsy/journal --merge --match-head-commit 0000000\"}")" = deny ]'
@@ -81,14 +81,14 @@ ok "guard: list_dir with a file:// uri under a client hub denied" \
   '[ "$(guard_agy list_dir "{\"DirectoryUri\":\"file://$ghome/code/cdar\"}")" = deny ]'
 ok "guard: write tool under ~/code/<repo> denied" \
   '[ "$(guard_agy write_to_file "{\"TargetFile\":\"$ghome/code/dev-stack/README.md\",\"CodeContent\":\"x\"}")" = deny ]'
-ok "guard: write tool in a worktree allowed" \
-  '[ "$(guard_agy write_to_file "{\"TargetFile\":\"$ghome/worktrees/dev-stack/fix/README.md\",\"CodeContent\":\"see ~/code/cdar\"}")" = allow ]'
-ok "guard: read tool under ~/code/<repo> allowed" \
-  '[ "$(guard_agy view_file "{\"AbsolutePath\":\"$ghome/code/dev-stack/README.md\"}")" = allow ]'
-ok "guard: plain command allowed with explicit allow JSON" \
-  '[ "$(guard_agy run_command "{\"CommandLine\":\"kubectl --context unit1 get pods -A\"}")" = allow ]'
-ok "guard: tool with no path argument allowed" \
-  '[ "$(guard_agy ask_question "{\"Question\":\"ok?\"}")" = allow ]'
+ok "guard: write tool in a worktree passes" \
+  '[ "$(guard_agy write_to_file "{\"TargetFile\":\"$ghome/worktrees/dev-stack/fix/README.md\",\"CodeContent\":\"see ~/code/cdar\"}")" = pass ]'
+ok "guard: read tool under ~/code/<repo> passes" \
+  '[ "$(guard_agy view_file "{\"AbsolutePath\":\"$ghome/code/dev-stack/README.md\"}")" = pass ]'
+ok "guard: plain command passes with {} (no opinion)" \
+  '[ "$(guard_agy run_command "{\"CommandLine\":\"kubectl --context unit1 get pods -A\"}")" = pass ]'
+ok "guard: tool with no path argument passes" \
+  '[ "$(guard_agy ask_question "{\"Question\":\"ok?\"}")" = pass ]'
 ok "guard: missing guard.sh denies instead of allowing" \
   '[ "$(jq -nc "{toolCall:{name:\"run_command\",args:{CommandLine:\"ls\"}}}" | CLAUDE_HOOKS_DIR=$tmp/nowhere "$here/guard.sh" | jq -r .decision)" = deny ]'
 ok "guard: unreadable payload denies" \

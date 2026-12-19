@@ -104,20 +104,26 @@ Limits to know:
   tool call goes ahead.
 - The Antigravity adapter finds file arguments by name (`path`, `file`, `dir`, `uri`, `target`).
   A tool that names a path some other way is not checked.
+- In testing, `agy -p` wrote a file outside the workspace with no approval and no hook
+  involved. Treat print mode as approving everything: the guard hook is the only check there.
 - The GitHub MCP rules (merge, push, emit) apply to Claude Code's GitHub plugin only. Neither
   other CLI has a GitHub MCP server configured; add the rules before adding one.
 
 **Grok, unattended.** `shell/.local/bin/grok-unattended "<prompt>"` runs Grok headless in plan
-mode: it can read and search, and it refuses edits and anything that needs approval. That is
-the default for research. `GROK_WRITE=1 grok-unattended "<prompt>"` runs it in auto mode for
-implementation work, and starts only if `grok inspect` shows guard.sh loaded as a `PreToolUse`
-hook and the installed guard.sh knows Grok's tool names. `--always-approve` and
-`--permission-mode` are refused, so a caller can't widen the mode. Scripts, timers and
-launchers call the wrapper, never `grok -p`.
+mode inside its `read-only` sandbox. That is the default, for research. Plan mode refuses
+edits, but it still runs a shell command that an allow rule covers, and Grok loads the allow
+rules from `~/.claude/settings*.json`; the sandbox is what keeps those commands from writing
+outside `~/.grok` and temp dirs. `GROK_WRITE=1 grok-unattended "<prompt>"` runs auto mode with
+no sandbox, for implementation work. It starts only if `grok inspect` shows guard.sh loaded as
+a `PreToolUse` hook and the installed guard.sh knows Grok's tool names. `--always-approve`,
+`--permission-mode` and `--sandbox` are refused, so a caller can't widen the mode. Scripts,
+timers and launchers call the wrapper, never `grok -p`. In a headless run Grok loads your own
+hooks without asking for folder trust, so the guard applies in any folder.
 
 **Antigravity `gh` permission.** `~/.gemini/antigravity-cli/settings.json` is not in this repo
 (the CLI rewrites it). Its `permissions.allow` should hold read-only `gh` prefixes instead of
-`command(gh)`, so a merge or a comment asks first even if the hook fails:
+`command(gh)`, so an interactive session asks before a merge or a comment even if the hook
+fails:
 
 ```bash
 f=~/.gemini/antigravity-cli/settings.json && cp "$f" "$f.bak" && \
