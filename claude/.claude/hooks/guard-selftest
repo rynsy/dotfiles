@@ -203,6 +203,22 @@ b grep "$V" '{"pattern":"x","path":"~/Documents/journal-private"}'
 a run_terminal_command "$V" '{"command":"kubectl --context unit1 get pods -A"}'
 a read_file "$V" '{"target_file":"raw/2026-12-03 note.md"}'
 a search_replace "$W" '{"file_path":"'"$W"'/README.md","old_string":"a","new_string":"b"}'
+# --- kubectl client-side allowances (board item; Ryan's decision) ---
+a Bash "$V" '{"command":"kubectl create job t --from=cronjob/log-triage --dry-run=client -o yaml"}'
+a Bash "$V" '{"command":"kubectl --context unit1 apply --dry-run=client -f x.yaml"}'
+a Bash "$V" '{"command":"kubectl set env --local -f deploy.yaml A=b -o yaml"}'
+a Bash "$V" '{"command":"kubectl patch --local -f deploy.yaml -p {} -o yaml"}'
+b Bash "$V" '{"command":"kubectl apply --dry-run=server -f x.yaml"}'
+b Bash "$V" '{"command":"kubectl apply --dry-run -f x.yaml"}'
+b Bash "$V" '{"command":"kubectl delete pod x --dry-run=client --dry-run=none"}'
+b Bash "$V" '{"command":"kubectl delete pod x --dry-run=none --dry-run=client"}'
+b Bash "$V" '{"command":"kubectl delete pod x # --dry-run=client"}'
+b Bash "$V" '{"command":"kubectl apply --dry-run=client -f x.yaml && kubectl apply -f x.yaml"}'
+b Bash "$V" '{"command":"kubectl create --dry-run=client -f x.yaml -o yaml | kubectl apply -f -"}'
+b Bash "$V" '{"command":"kubectl delete pod x --local"}'
+b Bash "$V" '{"command":"kubectl set env deploy/x A=b --local=false"}'
+b Bash "$V" '{"command":"kubectl set env deploy/x A=b --local --local=false"}'
+b run_terminal_command "$V" '{"command":"kubectl scale deploy x --replicas=0"}'
 # deny log: one line per block with five fixed fields and nothing from the command; never changes the decision
 check() { n=$((n + 1)); eval "$2" || { fail=$((fail + 1)); echo "FAIL $1"; }; }
 L() { XDG_STATE_HOME=$1 run "$2" "$3" "$V" '{"command":"'"$4"'"}'; }
