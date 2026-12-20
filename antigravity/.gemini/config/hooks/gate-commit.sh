@@ -21,7 +21,7 @@ claude_in=$(jq -c '
 
 [ -n "$claude_in" ] || { printf '{"decision":"allow"}\n'; exit 0; }
 
-out=$(printf '%s' "$claude_in" | "$gate_script" 2>/dev/null || true)
+out=$(printf '%s' "$claude_in" | GUARD_LANE=antigravity "$gate_script" 2>/dev/null || true)
 
 decision=$(jq -r '.hookSpecificOutput.permissionDecision // empty' <<<"${out:-"{}"}" 2>/dev/null || true)
 if [ "$decision" = "deny" ]; then

@@ -31,7 +31,7 @@ payloads=$(jq -c '
 
 while IFS= read -r p; do
   [ -n "$p" ] || continue
-  out=$(printf '%s' "$p" | "$guard" 2>/dev/null || true)
+  out=$(printf '%s' "$p" | GUARD_LANE=antigravity "$guard" 2>/dev/null || true)
   if [ "$(jq -r '.hookSpecificOutput.permissionDecision // empty' <<<"${out:-"{}"}" 2>/dev/null)" = deny ]; then
     deny "$(jq -r '.hookSpecificOutput.permissionDecisionReason // "Blocked by guard.sh."' <<<"$out")"
   fi

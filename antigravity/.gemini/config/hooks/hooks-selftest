@@ -17,6 +17,7 @@ fails=0
 ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
 
 export CLAUDE_HOOKS_DIR="$claude_hooks"
+export XDG_STATE_HOME=$tmp/state  # the deny log goes here, never to the real one
 
 # --- 1. hooks.json validity ---
 ok "hooks.json is valid JSON" 'jq -e . "$here/../hooks.json" >/dev/null'
@@ -115,6 +116,8 @@ ok "stop-dirty: USER_CANCELED returns allow" \
   '[ "$(stop_agy c1 c1 false USER_CANCELED "$home/worktrees/app/feat" | jq -r .decision)" = allow ]'
 ok "stop-dirty: subagent (cid != root_cid) returns allow" \
   '[ "$(stop_agy sub1 c1 false NO_TOOL_CALL "$home/worktrees/app/feat" | jq -r .decision)" = allow ]'
+ok "deny log: gate, guard and stop-dirty blocks are logged with lane antigravity" \
+  '[ "$(jq -rs "[(map(.lane) | unique | join(\",\")), (map(.rule) | unique | map(select(. == \"gate\" or . == \"kubectl\" or . == \"stop-dirty\")) | join(\",\")), (map(keys | length) | unique | join(\",\"))] | join(\" \")" "$XDG_STATE_HOME/agent-guard/denies.jsonl")" = "antigravity gate,kubectl,stop-dirty 5" ]'
 
 # --- 4. study-heartbeat.sh ---
 export STUDY_STATE_DIR=$tmp/study-state
