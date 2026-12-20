@@ -36,7 +36,9 @@ zinit snippet OMZP::kubectx
 zinit snippet OMZP::command-not-found
 
 # Load completions
-autoload -Uz compinit && compinit
+# Full compinit (security scan + rebuild) at most once a day; otherwise trust the cached dump (-C).
+autoload -Uz compinit
+if [[ -n ${ZDOTDIR:-$HOME}/.zcompdump(#qN.mh+24) ]]; then compinit; else compinit -C; fi
 
 zinit cdreplay -q
 
@@ -120,5 +122,4 @@ unset _shell_config
 eval "$(fzf --zsh)"
 eval "$(zoxide init --cmd cd zsh)"
 
-# opencode
-export PATH=/home/ryan/.opencode/bin:$PATH
+# opencode: PATH is set in ~/.zshenv ($HOME-relative)
