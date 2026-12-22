@@ -8,3 +8,6 @@
 **/.zcompcache/
 **/lazy-lock.json
 .serena/
+
+# shell secret backups (one leaked 2026-08-15)
+secrets.bak-*

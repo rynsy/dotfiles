@@ -1,17 +1,49 @@
 {
   "providers": {
-    "homelab": {
-      "baseUrl": "https://headroom.home.rynsy.com/v1",
+    "litellm": {
+      "baseUrl": "https://llm.home.rynsy.com/v1",
       "api": "openai-completions",
-      "apiKey": "OVERRIDE_WITH_--api-key_FLAG",
-      "compat": { "supportsDeveloperRole": false, "supportsReasoningEffort": false },
+      "apiKey": "$LITELLM_KEY",
+      "compat": {
+        "supportsDeveloperRole": false,
+        "supportsReasoningEffort": false
+      },
       "models": [
-        { "id": "deepseek-v4-flash-latest", "name": "DeepSeek V4 Flash Latest (OpenRouter via cluster)", "reasoning": true,
-          "contextWindow": 200000, "maxTokens": 65536,
-          "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 } },
-        { "id": "qwen3-8b", "name": "Qwen3 8B (homelab, local fallback)", "reasoning": true,
-          "contextWindow": 128000, "maxTokens": 8192,
-          "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 } }
+        {
+          "id": "local-default",
+          "name": "Qwen4 35B-A3B (resident)",
+          "reasoning": true,
+          "contextWindow": 65536,
+          "maxTokens": 8192
+        },
+        {
+          "id": "moe-gpt-oss-20b",
+          "name": "gpt-oss 20B",
+          "reasoning": true,
+          "contextWindow": 65536,
+          "maxTokens": 8192
+        },
+        {
+          "id": "moe-nemotron-lightning",
+          "name": "Nemotron Lightning",
+          "reasoning": true,
+          "contextWindow": 65536,
+          "maxTokens": 8192
+        },
+        {
+          "id": "qwen3.5-27b",
+          "name": "Qwen3.5 27B (slow)",
+          "reasoning": true,
+          "contextWindow": 32768,
+          "maxTokens": 8192
+        },
+        {
+          "id": "qwen3.5-9b-system1",
+          "name": "Qwen3.5 9B",
+          "reasoning": true,
+          "contextWindow": 32768,
+          "maxTokens": 8192
+        }
       ]
     }
   }
