@@ -6,7 +6,8 @@
       "apiKey": "$LITELLM_KEY",
       "compat": {
         "supportsDeveloperRole": false,
-        "supportsReasoningEffort": false
+        "supportsReasoningEffort": false,
+        "thinkingFormat": "qwen-chat-template"
       },
       "models": [
         {
