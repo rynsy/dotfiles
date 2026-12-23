@@ -1,13 +1,20 @@
 #!/usr/bin/env bash
 # tmux sessionizer — fzf-powered project session switcher
-# Bound to prefix+f
+# Bound to prefix+f. Lists ~/journal, ~/code/<repo> and ~/worktrees/<repo>/<branch>.
+# Hands off to sesh when installed; otherwise falls back to plain tmux below.
 
 # Find project directories and select with fzf
-selected=$(find ~/code -mindepth 1 -maxdepth 1 -type d | fzf --reverse --prompt="session> ")
+selected=$({ [ -d ~/journal ] && echo ~/journal
+  find ~/code -mindepth 1 -maxdepth 1 -type d 2>/dev/null
+  find ~/worktrees -mindepth 2 -maxdepth 2 -type d 2>/dev/null; } | fzf --reverse --prompt="session> ")
 
 # Exit if nothing selected
 if [[ -z "$selected" ]]; then
     exit 0
+fi
+
+if command -v sesh >/dev/null 2>&1; then
+    exec sesh connect "$selected"
 fi
 
 # Session name from directory basename, replacing dots with underscores
