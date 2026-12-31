@@ -14,3 +14,11 @@ if [ -x "$HOME/.ssh/keyring-askpass" ]; then
 fi
 
 export PATH="$HOME/.opencode/bin:$PATH"
+
+# Non-interactive shells (ssh host 'cmd', scripts) read only this file. Append, so a
+# machine's own wrappers earlier on PATH keep priority (the laptop's omarchy grok shim).
+for d in "$HOME/.local/bin" "$HOME/.grok/bin"; do
+  [[ -d $d && ":$PATH:" != *":$d:"* ]] && PATH="$PATH:$d"
+done
+unset d
+export PATH
