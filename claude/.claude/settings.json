@@ -9,7 +9,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|Read|Edit|Write|NotebookEdit|Grep|Glob|mcp__plugin_github_github__.*",
+        "matcher": "Bash|Read|Edit|Write|NotebookEdit|Grep|Glob|write|Delete|search_replace|hashline_edit|hashline_write|github__.*|mcp__github__.*|mcp__plugin_github_github__.*",
         "hooks": [
           {
             "type": "command",

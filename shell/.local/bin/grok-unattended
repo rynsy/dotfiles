@@ -9,11 +9,12 @@
 # edits, but a shell command still runs when an allow rule covers it, and Grok loads the
 # allow rules in ~/.claude/settings*.json. The sandbox (kernel-enforced) lets those commands
 # write only under ~/.grok and temp dirs, and blocks their network.
-# Write mode starts only when Grok will run guard.sh (merge, kubectl, emit, client-hub and
-# ~/code rules): Grok loads it from ~/.claude/settings.json, and guard.sh must know Grok's
-# tool names. Always-approve is refused in both modes: it answers every prompt with yes.
+# Write mode starts only when the Grok guard adapter is installed and Grok loads a
+# guard.sh PreToolUse hook (merge, kubectl, emit, client-hub and ~/code rules).
+# Always-approve is refused in both modes: it answers every prompt with yes.
 set -euo pipefail
 guard=${CLAUDE_HOOKS_DIR:-$HOME/.claude/hooks}/guard.sh
+adapter=${GROK_GUARD_ADAPTER:-$HOME/.grok/hooks/guard.sh}
 die() { echo "grok-unattended: $1" >&2; exit 2; }
 
 for a in "$@"; do
@@ -28,8 +29,10 @@ if [ -n "${GROK_WRITE:-}" ]; then
   mode=(--permission-mode auto)
   grep -q run_terminal_command "$guard" 2>/dev/null \
     || die "write mode refused: $guard does not map Grok's tool names, so its rules would not apply."
+  [ -x "$adapter" ] \
+    || die "write mode refused: no Grok guard adapter at $adapter (stow the grok dotfiles package)."
   grok inspect --json 2>/dev/null \
-    | jq -e '[.hooks[]? | select(.event == "pre_tool_use" and (.target | test("guard\\.sh")) and .compatibilityStatus == "enabled")] | length > 0' >/dev/null \
+    | jq -e '[.hooks[]? | select(.event == "pre_tool_use" and (.target | test("guard\\.sh")))] | length > 0' >/dev/null \
     || die "write mode refused: Grok is not loading guard.sh as a PreToolUse hook in $PWD (see: grok inspect)."
 fi
 

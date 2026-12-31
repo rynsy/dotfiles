@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "guard.sh",
+            "timeout": 15,
+            "failClosed": true
+          }
+        ]
+      }
+    ]
+  }
+}

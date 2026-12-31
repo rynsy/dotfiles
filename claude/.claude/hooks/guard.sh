@@ -19,20 +19,34 @@
 #   emit      no issue/PR/comment/review writes to repos not owned by rynsy [R91]
 #             (gh CLI and GitHub MCP)
 # Other lanes: Antigravity calls this through antigravity/.gemini/config/hooks/guard.sh;
-# the Grok CLI loads it from ~/.claude/settings.json (tool names mapped below).
+# Grok calls it through grok/.grok/hooks/guard.sh (and still loads the Claude hook).
 # Every block appends one line to ${XDG_STATE_HOME:-~/.local/state}/agent-guard/denies.jsonl.
 # Test: guard-selftest.
 set -uo pipefail
 input=$(cat)
+# Grok native hooks send camelCase; Claude-compat sends snake_case. Accept both.
+# Daemon file tools keep the path as written in toolInput and put the absolute
+# path in resolvedPath; a relative write would otherwise miss the ~/code rule.
+input=$(jq -c '
+  .tool_name = (.tool_name // .toolName // "")
+  | .cwd = (.cwd // .workspaceRoot // "")
+  | .tool_input = (.tool_input // .toolInput // {})
+  | if (.resolvedPath // "") != "" then
+      .tool_input.file_path = .resolvedPath
+      | .tool_input.path = .resolvedPath
+    else . end
+' <<<"$input" 2>/dev/null) || true
 tool=$(jq -r '.tool_name // ""' <<<"$input")
 cwd=$(jq -r '.cwd // ""' <<<"$input")
+truncated=$(jq -r '.toolInputTruncated // .tool_input_truncated // false' <<<"$input")
 # Lane, for the deny log only: an adapter names itself in GUARD_LANE; Claude Code sets CLAUDE_PROJECT_DIR.
 tool0=$tool; lane=${GUARD_LANE:-${CLAUDE_PROJECT_DIR:+claude}}
-# The Grok CLI runs this hook through its Claude-settings compatibility, under its own tool names.
+# Grok tool names, including the daemon route (`write`) and Grok Build (`Shell`, `StrReplace`).
 case $tool in
   run_terminal_command|Shell) tool=Bash ;;
   read_file) tool=Read ;;
-  search_replace|StrReplace) tool=Edit ;;
+  search_replace|StrReplace|hashline_edit) tool=Edit ;;
+  write|hashline_write|Delete) tool=Write ;;
   list_dir) tool=Glob ;;
   grep) tool=Grep ;;
 esac
@@ -49,6 +63,7 @@ deny() {
     '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
   exit 0
 }
+[ "$truncated" = true ] && deny truncated "This tool call was truncated, so a path in it cannot be checked. Retry with a smaller input."
 ti() { jq -r ".tool_input.$1 // empty" <<<"$input"; }
 
 # May this path under ~/code be written? Own hub from inside it, or an allowlisted prefix.
@@ -90,9 +105,10 @@ merge_policy() {
 }
 
 # GitHub MCP tools: same push, merge and emit rules as the gh CLI below.
+# Claude Code names them mcp__plugin_github_github__<op>; Grok names them github__<op>.
 case $tool in
-  mcp__plugin_github_github__*)
-    op=${tool#mcp__plugin_github_github__}
+  mcp__plugin_github_github__*|mcp__github__*|github__*)
+    op=${tool##*__}
     owner=$(ti owner); repo=$(ti repo)
     case $op in
       merge_pull_request)
