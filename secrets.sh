@@ -30,6 +30,15 @@ need_pass() {
   [[ -f "$PASS" ]] || { echo "No vault password at $PASS — run: ./secrets.sh init" >&2; exit 1; }
 }
 
+# The vault reaches every machine. Work and client credentials stay in the per-machine,
+# untracked config.d/local (CDAR on Linux, Ascensus/Futureplan on the Mac), never here.
+WORK_NAMES='CDAR|ASCENSUS|FUTUREPLAN'
+guard_work() {
+  local hits
+  hits=$(grep -oiE "^[[:space:]]*(export[[:space:]]+)?[A-Za-z_]*($WORK_NAMES)[A-Za-z_]*=" "$1" | sed -E 's/^[[:space:]]*(export[[:space:]]+)?//; s/=$//' | sort -u | tr '\n' ' ')
+  [[ -z "$hits" ]] || { echo "Refusing: work/client secrets belong in config.d/local, not the shared vault: $hits" >&2; return 1; }
+}
+
 case "${1:-}" in
   init)
     if [[ -f "$PASS" ]]; then echo "Password file already exists: $PASS"; exit 0; fi
@@ -42,13 +51,14 @@ case "${1:-}" in
   push)
     need_pass
     [[ -f "$PLAIN" ]] || { echo "No plaintext at $PLAIN" >&2; exit 1; }
+    guard_work "$PLAIN" || exit 1
     ansible-vault encrypt --vault-password-file "$PASS" --output "$ENC" "$PLAIN"
     echo "Encrypted -> ${ENC#"$DIR"/}. Commit it: git add ${ENC#"$DIR"/} && git commit"
     ;;
   pull)
     need_pass
     [[ -f "$ENC" ]] || { echo "No encrypted file at $ENC" >&2; exit 1; }
-    if [[ -f "$PLAIN" ]] && [[ $(stat -c%s "$PLAIN") -gt 0 ]]; then
+    if [[ -s "$PLAIN" ]]; then  # -s, not GNU-only stat -c: on macOS that skipped the backup
       cp "$PLAIN" "$PLAIN.bak-$(date +%Y%m%d-%H%M%S)"
       echo "Backed up existing plaintext to $(ls -t "$PLAIN".bak-* | head -1)"
     fi
@@ -61,6 +71,7 @@ case "${1:-}" in
     ansible-vault edit --vault-password-file "$PASS" "$ENC"
     ansible-vault decrypt --vault-password-file "$PASS" --output "$PLAIN" "$ENC"
     chmod 600 "$PLAIN"
+    guard_work "$PLAIN" || { echo "Do not commit ${ENC#"$DIR"/}; move those lines to config.d/local and run edit again." >&2; exit 1; }
     echo "Edited + refreshed local plaintext. Commit the encrypted file if changed."
     ;;
   diff)
