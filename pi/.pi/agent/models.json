@@ -14,14 +14,14 @@
           "id": "local-default",
           "name": "Qwen4 35B-A3B (resident)",
           "reasoning": true,
-          "contextWindow": 65536,
+          "contextWindow": 131072,
           "maxTokens": 16384
         },
         {
           "id": "qwen3.5-9b-system1",
           "name": "Qwen3.5 9B",
           "reasoning": true,
-          "contextWindow": 32768,
+          "contextWindow": 131072,
           "maxTokens": 16384
         }
       ]
