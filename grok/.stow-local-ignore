@@ -1,0 +1,5 @@
+# Grok refuses to start its sandbox (read-only / plan runs) when a hook config file is a
+# symlink ("hook source path contains a symlink component"). install.sh copies guard.json
+# instead; guard.sh and hooks-selftest may stay stow links.
+^/\.grok/hooks/guard\.json
+\.stow-local-ignore

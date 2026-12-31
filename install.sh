@@ -170,7 +170,8 @@ done
 for f in hooks.json hooks/tmux-status.sh hooks/session-start.sh hooks/gate-commit.sh hooks/stop-dirty.sh hooks/study-heartbeat.sh hooks/hooks-selftest; do
   check_conflict "$HOME/.gemini/config/$f"
 done
-for f in hooks/guard.json hooks/guard.sh hooks/hooks-selftest; do
+# guard.json is a copied real file (grok/.stow-local-ignore), so it is no conflict.
+for f in hooks/guard.sh hooks/hooks-selftest; do
   check_conflict "$HOME/.grok/$f"
 done
 check_conflict "$HOME/.gitconfig"
@@ -211,6 +212,15 @@ for pkg in "${PACKAGES[@]}"; do
   echo "  stow --no-folding $pkg"
   stow --no-folding "$pkg" || echo "  Warning: stow $pkg had conflicts — resolve manually then re-run stow"
 done
+
+# Grok will not run its sandbox with a symlinked hook config, so guard.json is copied, not stowed.
+# Re-run ./install.sh (or this line) after pulling a guard.json change; hooks-selftest flags drift.
+if [[ "$SKIP" != *[[:space:]]grok[[:space:]]* ]]; then
+  mkdir -p "$HOME/.grok/hooks"
+  rm -f "$HOME/.grok/hooks/guard.json"
+  cp "$DOTFILES_DIR/grok/.grok/hooks/guard.json" "$HOME/.grok/hooks/guard.json"
+  echo "  copied grok/.grok/hooks/guard.json -> ~/.grok/hooks/guard.json"
+fi
 
 # Step 4.5: Clone TPM plugins directly (reliable, no tmux session required)
 echo "--- Installing TPM plugins ---"

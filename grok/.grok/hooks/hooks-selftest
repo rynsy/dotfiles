@@ -18,6 +18,9 @@ mkdir -p "$tmp/gbin"; printf '#!/bin/sh\n' >"$tmp/gbin/gh"; chmod +x "$tmp/gbin/
 ok "guard.json is valid JSON" 'jq -e . "$here/../hooks/guard.json" >/dev/null'
 ok "guard.json runs failClosed" '[ "$(jq -r ".hooks.PreToolUse[0].hooks[0].failClosed" "$here/../hooks/guard.json")" = true ]'
 ok "guard.json matcher is omitted (every tool)" '[ "$(jq -r ".hooks.PreToolUse[0].matcher // \"*\"" "$here/../hooks/guard.json")" = "*" ]'
+live_json=${GROK_HOOKS_DIR:-$HOME/.grok/hooks}/guard.json
+ok "live guard.json is a real file, not a symlink (Grok's sandbox refuses links)" '[ -f "$live_json" ] && [ ! -L "$live_json" ]'
+ok "live guard.json matches the repo copy (re-run install.sh after a pull)" 'cmp -s "$live_json" "$here/../hooks/guard.json"'
 ok "guard.sh is executable" '[ -x "$here/guard.sh" ]'
 
 guard_grok() { # guard_grok <json payload> -> deny|allow

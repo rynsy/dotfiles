@@ -55,7 +55,7 @@ Installs packages via winget and creates config symlinks manually (no Stow on Wi
 | `powershell` | `~/.config/powershell/` | Cross-platform PowerShell profile with equivalent aliases |
 | `claude` | `~/.claude/`, `~/.config/systemd/user/study-flush.*` | Claude Code settings, hooks, study-time tracking |
 | `antigravity` | `~/.gemini/config/hooks.json`, `~/.gemini/config/hooks/` | Antigravity lifecycle hooks (tmux status/title, session-start, guard, commit gate, stop-dirty, study heartbeats) |
-| `grok` | `~/.grok/hooks/guard.json`, `~/.grok/hooks/guard.sh` | Grok guard adapter (every tool, fail-closed) |
+| `grok` | `~/.grok/hooks/guard.sh` (stowed), `~/.grok/hooks/guard.json` (copied by install.sh: Grok's sandbox refuses a symlinked hook config) | Grok guard adapter (every tool, fail-closed) |
 | `tmux` | `~/.config/tmux/` | tmux.conf, sessionizer script, catppuccin theme |
 | `git` | `~/.gitconfig` | User, aliases, credential helpers |
 | `ssh` | `~/.ssh/config` | Dev host config |
