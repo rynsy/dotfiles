@@ -55,6 +55,7 @@ Installs packages via winget and creates config symlinks manually (no Stow on Wi
 | `powershell` | `~/.config/powershell/` | Cross-platform PowerShell profile with equivalent aliases |
 | `claude` | `~/.claude/`, `~/.config/systemd/user/study-flush.*` | Claude Code settings, hooks, study-time tracking |
 | `antigravity` | `~/.gemini/config/hooks.json`, `~/.gemini/config/hooks/` | Antigravity lifecycle hooks (tmux status/title, session-start, guard, commit gate, stop-dirty, study heartbeats) |
+| `grok` | `~/.grok/hooks/guard.json`, `~/.grok/hooks/guard.sh` | Grok guard adapter (every tool, fail-closed) |
 | `tmux` | `~/.config/tmux/` | tmux.conf, sessionizer script, catppuccin theme |
 | `git` | `~/.gitconfig` | User, aliases, credential helpers |
 | `ssh` | `~/.ssh/config` | Dev host config |
@@ -96,18 +97,23 @@ copy of the rules, and each CLI reaches it its own way:
 |---|---|---|
 | Claude Code | `PreToolUse` hook in `claude/.claude/settings.json` | `claude -p --permission-mode auto`, never `--dangerously-skip-permissions` |
 | Antigravity (`agy`) | `antigravity/.gemini/config/hooks/guard.sh`, a `PreToolUse` adapter on every tool (`hooks.json`, hook `guard`) | `agy -p --mode plan` for review; never `--dangerously-skip-permissions` |
-| Grok CLI | Grok reads the Claude hook from `~/.claude/settings.json` itself; guard.sh maps Grok's tool names | `grok-unattended` only (below) |
+| Grok CLI / Grok Build | `grok/.grok/hooks/guard.sh`, a fail-closed `PreToolUse` adapter on every tool (`guard.json`). The Claude settings hook still loads as a second check. | `grok-unattended` only (below) |
 
 Limits to know:
 
-- Antigravity and Grok run a user hook **fail-open**: if the hook crashes or times out, the
-  tool call goes ahead.
+- Antigravity runs a user hook **fail-open**: if the hook crashes or times out, the
+  tool call goes ahead. The Grok adapter sets `failClosed`, so a crash or timeout denies.
+- The Claude settings hook Grok also loads stays fail-open. The native adapter is the
+  fail-closed path; both call the same `guard.sh`.
 - The Antigravity adapter finds file arguments by name (`path`, `file`, `dir`, `uri`, `target`).
   A tool that names a path some other way is not checked.
 - In testing, `agy -p` wrote a file outside the workspace with no approval and no hook
   involved. Treat print mode as approving everything: the guard hook is the only check there.
-- The GitHub MCP rules (merge, push, emit) apply to Claude Code's GitHub plugin only. Neither
-  other CLI has a GitHub MCP server configured; add the rules before adding one.
+- GitHub MCP rules cover Claude Code's plugin names and Grok's `github__*` names.
+- A daemon-route file call is checked against `resolvedPath` when Grok sends it. A truncated
+  tool input is denied, because a cut path cannot be checked.
+- Grok Build's `Execute` tool can write through `host.write` without a separate file-tool
+  call. That path is not covered.
 
 Every block by `guard.sh`, the commit gate or `stop-dirty.sh` appends one JSON line to
 `${XDG_STATE_HOME:-~/.local/state}/agent-guard/denies.jsonl`: `at` (UTC), `rule`, `lane`, `tool`, `cwd`.
@@ -118,8 +124,9 @@ mode inside its `read-only` sandbox. That is the default, for research. Plan mod
 edits, but it still runs a shell command that an allow rule covers, and Grok loads the allow
 rules from `~/.claude/settings*.json`; the sandbox is what keeps those commands from writing
 outside `~/.grok` and temp dirs. `GROK_WRITE=1 grok-unattended "<prompt>"` runs auto mode with
-no sandbox, for implementation work. It starts only if `grok inspect` shows guard.sh loaded as
-a `PreToolUse` hook and the installed guard.sh knows Grok's tool names. `--always-approve`,
+no sandbox, for implementation work. It starts only if the Grok adapter is installed,
+`grok inspect` shows guard.sh loaded as a `PreToolUse` hook, and the installed guard.sh
+knows Grok's tool names. `--always-approve`,
 `--permission-mode` and `--sandbox` are refused, so a caller can't widen the mode. Scripts,
 timers and launchers call the wrapper, never `grok -p`. In a headless run Grok loads your own
 hooks without asking for folder trust, so the guard applies in any folder.
@@ -137,7 +144,7 @@ jq .permissions.allow "$f"
 
 Self-tests: `claude/.claude/hooks/guard-selftest` (rules, including Grok's tool names),
 `claude/.claude/hooks/hooks-selftest` (wrapper), `antigravity/.gemini/config/hooks/hooks-selftest`
-(adapter).
+(Antigravity adapter), `grok/.grok/hooks/hooks-selftest` (Grok adapter).
 
 ## Agent session archive
 

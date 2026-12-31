@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# hooks-selftest: Grok adapter for guard.sh. Rules themselves live in guard-selftest.
+set -u
+here=$(dirname "$(readlink -f "$0")")
+repo_root=$(readlink -f "$here/../../..")
+claude_hooks="$repo_root/claude/.claude/hooks"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+fails=0
+ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
+
+export CLAUDE_HOOKS_DIR="$claude_hooks"
+export XDG_STATE_HOME=$tmp/state
+ghome=$tmp/guard-home
+mkdir -p "$ghome/journal" "$ghome/code/dev-stack" "$ghome/worktrees/dev-stack/fix" "$ghome/Documents/journal-private"
+mkdir -p "$tmp/gbin"; printf '#!/bin/sh\n' >"$tmp/gbin/gh"; chmod +x "$tmp/gbin/gh"
+
+ok "guard.json is valid JSON" 'jq -e . "$here/../hooks/guard.json" >/dev/null'
+ok "guard.json runs failClosed" '[ "$(jq -r ".hooks.PreToolUse[0].hooks[0].failClosed" "$here/../hooks/guard.json")" = true ]'
+ok "guard.json matcher is omitted (every tool)" '[ "$(jq -r ".hooks.PreToolUse[0].matcher // \"*\"" "$here/../hooks/guard.json")" = "*" ]'
+ok "guard.sh is executable" '[ -x "$here/guard.sh" ]'
+
+guard_grok() { # guard_grok <json payload> -> deny|allow
+  local out
+  out=$(printf '%s' "$1" | HOME=$ghome GUARD_HOUR=12 PATH="$tmp/gbin:$PATH" "$here/guard.sh")
+  if grep -q '"deny"' <<<"${out:-}"; then echo deny
+  elif grep -q '"allow"' <<<"${out:-}"; then echo allow
+  else echo empty; fi
+}
+
+ok "camelCase Shell merge on dotfiles denied" \
+  '[ "$(guard_grok "{\"toolName\":\"run_terminal_command\",\"cwd\":\"$ghome/journal\",\"toolInput\":{\"command\":\"gh pr merge 5 -R rynsy/dotfiles --match-head-commit abc\"}}")" = deny ]'
+ok "daemon-route write under ~/code denied" \
+  '[ "$(guard_grok "{\"toolName\":\"write\",\"cwd\":\"$ghome/journal\",\"toolInput\":{\"path\":\"$ghome/code/dev-stack/README.md\",\"contents\":\"x\"}}")" = deny ]'
+ok "Write with path under ~/code denied" \
+  '[ "$(guard_grok "{\"tool_name\":\"Write\",\"cwd\":\"$ghome/journal\",\"tool_input\":{\"path\":\"$ghome/code/dev-stack/README.md\",\"contents\":\"x\"}}")" = deny ]'
+ok "write in a worktree allowed" \
+  '[ "$(guard_grok "{\"toolName\":\"write\",\"cwd\":\"$ghome/worktrees/dev-stack/fix\",\"toolInput\":{\"path\":\"$ghome/worktrees/dev-stack/fix/README.md\",\"contents\":\"x\"}}")" = allow ]'
+ok "relative path with resolvedPath under ~/code denied" \
+  '[ "$(guard_grok "{\"toolName\":\"write\",\"cwd\":\"$ghome/journal\",\"resolvedPath\":\"$ghome/code/dev-stack/README.md\",\"toolInput\":{\"path\":\"README.md\",\"contents\":\"x\"}}")" = deny ]'
+ok "truncated tool input denied" \
+  '[ "$(guard_grok "{\"toolName\":\"write\",\"cwd\":\"$ghome/worktrees/dev-stack/fix\",\"toolInputTruncated\":true,\"toolInput\":{\"path\":\"$ghome/worktrees/dev-stack/fix/README.md\",\"contents\":\"x\"}}")" = deny ]'
+ok "github MCP merge on dotfiles denied" \
+  '[ "$(guard_grok "{\"toolName\":\"github__merge_pull_request\",\"cwd\":\"$ghome/journal\",\"toolInput\":{\"owner\":\"rynsy\",\"repo\":\"dotfiles\",\"pullNumber\":5,\"expectedHeadSha\":\"abc\"}}")" = deny ]'
+ok "kubectl get allowed" \
+  '[ "$(guard_grok "{\"toolName\":\"run_terminal_command\",\"cwd\":\"$ghome/journal\",\"toolInput\":{\"command\":\"kubectl --context unit1 get pods -A\"}}")" = allow ]'
+ok "missing guard.sh denies" \
+  '[ "$(echo "{\"toolName\":\"write\",\"toolInput\":{\"path\":\"/tmp/x\"}}" | CLAUDE_HOOKS_DIR=$tmp/nowhere "$here/guard.sh" | jq -r ".hookSpecificOutput.permissionDecision")" = deny ]'
+ok "unreadable payload denies" \
+  '[ "$(echo "not json" | "$here/guard.sh" | jq -r ".hookSpecificOutput.permissionDecision")" = deny ]'
+
+[ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

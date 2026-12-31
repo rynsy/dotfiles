@@ -198,11 +198,28 @@ b read_file "$V" '{"target_file":"'"$HOME"'/code/cdar/README.md"}'
 b read_file "$V" '{"path":"'"$P"'/2026/12-03.md"}'
 b search_replace "$V" '{"file_path":"'"$D"'/README.md","old_string":"a","new_string":"b"}'
 b StrReplace "$V" '{"path":"'"$D"'/README.md"}'
+b write "$V" '{"path":"'"$D"'/README.md","contents":"x"}'
+b Delete "$V" '{"path":"'"$D"'/README.md"}'
+b hashline_edit "$V" '{"path":"'"$D"'/README.md"}'
 b list_dir "$V" '{"target_directory":"~/code/incpas"}'
 b grep "$V" '{"pattern":"x","path":"~/Documents/journal-private"}'
+b github__merge_pull_request "$V" '{"owner":"rynsy","repo":"dotfiles","pullNumber":5,"expectedHeadSha":"abc"}'
+b github__create_pull_request "$V" '{"owner":"someone","repo":"x","title":"t","head":"a","base":"main"}'
+a github__merge_pull_request "$V" '{"owner":"rynsy","repo":"lifelog","pullNumber":5,"expectedHeadSha":"abc"}'
 a run_terminal_command "$V" '{"command":"kubectl --context unit1 get pods -A"}'
 a read_file "$V" '{"target_file":"raw/2026-12-03 note.md"}'
 a search_replace "$W" '{"file_path":"'"$W"'/README.md","old_string":"a","new_string":"b"}'
+a write "$W" '{"path":"'"$W"'/README.md","contents":"x"}'
+# camelCase payload (native Grok hook shape)
+n=$((n + 1))
+out=$(jq -nc --arg c "$V" '{toolName:"write",cwd:$c,toolInput:{path:"'"$D"'/README.md",contents:"x"}}' | "$here/guard.sh")
+grep -q '"deny"' <<<"$out" || { fail=$((fail + 1)); echo "FAIL camelCase write under ~/code was allowed"; }
+n=$((n + 1))
+out=$(jq -nc --arg c "$V" --arg p "$D/README.md" '{toolName:"write",cwd:$c,resolvedPath:$p,toolInput:{path:"README.md",contents:"x"}}' | "$here/guard.sh")
+grep -q '"deny"' <<<"$out" || { fail=$((fail + 1)); echo "FAIL resolvedPath under ~/code was allowed when toolInput.path was relative"; }
+n=$((n + 1))
+out=$(jq -nc --arg c "$V" '{toolName:"write",cwd:$c,toolInputTruncated:true,toolInput:{path:"'"$W"'/README.md",contents:"x"}}' | "$here/guard.sh")
+grep -q '"deny"' <<<"$out" || { fail=$((fail + 1)); echo "FAIL truncated write was allowed"; }
 # --- kubectl client-side allowances (board item; Ryan's decision) ---
 a Bash "$V" '{"command":"kubectl create job t --from=cronjob/log-triage --dry-run=client -o yaml"}'
 a Bash "$V" '{"command":"kubectl --context unit1 apply --dry-run=client -f x.yaml"}'
