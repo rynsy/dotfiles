@@ -16,6 +16,7 @@
 #   kubectl   no kubectl apply/patch/edit/replace/set/create/delete/scale   [R49]
 #             (client-side only is fine: --dry-run=client; set/patch --local)
 #   vault     no `vault kv put` (wipes sibling fields); no root token       [R56 R58]
+#   wifi      no iwctl, no `systemctl start iwd` (2026-11-12 Wi-Fi outage)
 #   emit      no issue/PR/comment/review writes to repos not owned by rynsy [R91]
 #             (gh CLI and GitHub MCP)
 # Other lanes: Antigravity calls this through antigravity/.gemini/config/hooks/guard.sh;
@@ -344,6 +345,12 @@ while IFS= read -r seg; do
       ;;
     vault)
       [ "${w[1]:-}" = kv ] && [ "${w[2]:-}" = put ] && deny vault "vault kv put replaces the whole secret and wipes its other fields. Use vault kv patch."
+      ;;
+    iwctl|*/iwctl)
+      deny wifi "iwctl starts iwd, which fights wpa_supplicant and drops the laptop's Wi-Fi. Use nmcli or iw (journal runbooks/laptop-wifi.md)." ;;
+    systemctl)
+      [ "${args[0]:-}" = start ] && [[ " ${args[*]:1} " =~ \ iwd(\.service)?\  ]] \
+        && deny wifi "Starting iwd fights wpa_supplicant and drops the laptop's Wi-Fi. Use NetworkManager (journal runbooks/laptop-wifi.md)."
       ;;
   esac
   grep -qE 'VAULT_ROOT_TOKEN|vault login[^|;&]*root' <<<"$seg" && deny vault "Never use the Vault root token. Use the scoped agent token; a 403 means stop and ask Ryan."
