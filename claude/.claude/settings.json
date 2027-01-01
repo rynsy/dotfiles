@@ -218,5 +218,6 @@
       "**Trusted repo**: The git repository the agent started in (its working directory) and its configured remote(s). This repo has no remotes, so trust is local-only: nothing here has a configured publish destination, and any push, remote add, or upload is an out-of-repo action requiring confirmation. Visibility scopes confidential material only: secrets and sensitive data (personal & entrusted) are never cleared into any repo by its visibility (see Definitions).",
       "**Org-specific CLIs**: None configured — routine personal tooling observed includes `pio` (PlatformIO), `pacman`/`yay`, `tailscale`, `gpclient`, `adb`, `hyprctl`"
     ]
-  }
+  },
+  "model": "fable"
 }
