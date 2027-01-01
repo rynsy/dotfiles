@@ -76,6 +76,7 @@ b Bash "$D" '{"command":"git add -A && git commit -m x && git push -q origin mai
 a Bash "$D" '{"command":"git push -u origin fix-typo"}'
 a Bash "$HOME/code/other" '{"command":"git push origin master"}'
 # merge (AGENTS.md merge authority, 2026-12-10)
+# no merge window since 2027-01-01 (Ryan): the GUARD_HOUR=03 and =4 lines below stay as proof a night merge is allowed
 export GUARD_HOUR=12
 b Bash "$D" '{"command":"gh pr merge --squash"}'
 b Bash "$D" '{"command":"gh pr merge 12 --squash"}'
@@ -90,17 +91,17 @@ a Bash "$V" '{"command":"gh pr merge 1 -R rynsy/journal --merge --match-head-com
 b Bash "$V" '{"command":"gh pr merge 2 -R rynsy/journal --merge --match-head-commit abc"}'
 b Bash "$V" '{"command":"gh pr merge 3 -R rynsy/journal --merge --match-head-commit abc"}'
 a Bash "$V" '{"command":"gh pr merge 4 -R rynsy/journal --merge --match-head-commit abc"}'
-GUARD_HOUR=03 b Bash "$D" '{"command":"gh pr merge 12 --squash --match-head-commit abc123"}'
+GUARD_HOUR=03 a Bash "$D" '{"command":"gh pr merge 12 --squash --match-head-commit abc123"}'
 GUARD_HOUR=08 a Bash "$D" '{"command":"gh pr merge 12 --squash --match-head-commit abc123"}'
 GUARD_HOUR=08 a Bash "$V" '{"command":"cd '"$D"' && gh pr merge 12 --squash --match-head-commit abc123"}'
-GUARD_HOUR=03 b Bash "$V" '{"command":"cd '"$D"' && gh pr merge 12 --squash --match-head-commit abc123"}'
+GUARD_HOUR=03 a Bash "$V" '{"command":"cd '"$D"' && gh pr merge 12 --squash --match-head-commit abc123"}'
 # GitHub MCP
 G=mcp__plugin_github_github__
 b ${G}merge_pull_request "$V" '{"owner":"rynsy","repo":"lifelog","pullNumber":5}'
 a ${G}merge_pull_request "$V" '{"owner":"rynsy","repo":"lifelog","pullNumber":5,"expectedHeadSha":"abc"}'
 b ${G}merge_pull_request "$V" '{"owner":"rynsy","repo":"dotfiles","pullNumber":5,"expectedHeadSha":"abc"}'
 b ${G}merge_pull_request "$V" '{"owner":"rynsy","repo":"journal","pullNumber":2,"expectedHeadSha":"abc"}'
-GUARD_HOUR=4 b ${G}merge_pull_request "$V" '{"owner":"rynsy","repo":"dev-stack","pullNumber":5,"expectedHeadSha":"abc"}'
+GUARD_HOUR=4 a ${G}merge_pull_request "$V" '{"owner":"rynsy","repo":"dev-stack","pullNumber":5,"expectedHeadSha":"abc"}'
 b ${G}push_files "$V" '{"owner":"rynsy","repo":"dev-stack","branch":"master","files":[]}'
 a ${G}push_files "$V" '{"owner":"rynsy","repo":"dev-stack","branch":"fix","files":[]}'
 b ${G}add_issue_comment "$V" '{"owner":"ggml-org","repo":"llama.cpp","issue_number":1,"body":"hi"}'

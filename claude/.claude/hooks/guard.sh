@@ -12,7 +12,7 @@
 #             gh pr merge and the GitHub MCP merge tool:
 #               explicit PR + pinned head sha; rynsy repos only; never from a
 #               client hub; never dotfiles or INCPAS; journal unless it touches
-#               AGENTS.md, CLAUDE.md, .githooks/, .claude/, .github/; dev-stack not 02:00-08:00 ET
+#               AGENTS.md, CLAUDE.md, .githooks/, .claude/, .github/
 #   kubectl   no kubectl apply/patch/edit/replace/set/create/delete/scale   [R49]
 #             (client-side only is fine: --dry-run=client; set/patch --local)
 #   vault     no `vault kv put` (wipes sibling fields); no root token       [R56 R58]
@@ -95,11 +95,6 @@ merge_policy() {
       if grep -qE '^(AGENTS\.md|CLAUDE\.md|\.githooks/|\.claude/|\.github/)' <<<"$files"; then
         deny merge "journal PRs touching AGENTS.md, CLAUDE.md, .githooks/, .claude/ or .github/ are Ryan's to merge."
       fi
-      ;;
-    dev-stack)
-      h=${GUARD_HOUR:-$(TZ=America/New_York date +%H)}
-      h=$((10#$h))
-      [ $h -ge 2 ] && [ $h -lt 8 ] && deny merge "No dev-stack merges 02:00-08:00 ET (merging deploys). Wait for 08:00."
       ;;
   esac
 }
